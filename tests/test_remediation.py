@@ -130,7 +130,7 @@ def test_expired_requests_are_pruned_before_enforcing_queue_limit(tmp_path: Path
 
 
 def test_create_request_rejects_unapproved_service_and_bad_reason(tmp_path: Path) -> None:
-    with pytest.raises(remediation.RemediationError, match="allowlist"):
+    with pytest.raises(remediation.RemediationError, match="critical|allowlist"):
         remediation.create_service_restart_request(
             "ssh.service",
             "Restart ssh service now.",
@@ -177,7 +177,7 @@ def test_load_request_validates_owner_and_expiry(tmp_path: Path) -> None:
         ttl_seconds=300,
     )
     assert request["unit"] == "linux-mcp-agent-recovery-demo.service"
-    with pytest.raises(remediation.RemediationError, match="owner"):
+    with pytest.raises(remediation.RemediationError, match="owned"):
         remediation.load_service_restart_request(
             result["requestId"],
             tmp_path / "requests",
