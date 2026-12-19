@@ -95,6 +95,33 @@ def test_create_request_is_pending_and_never_executes_systemctl(
     assert invoked is False
 
 
+def test_expired_requests_are_pruned_before_enforcing_queue_limit(tmp_path: Path) -> None:
+    requests = tmp_path / "requests"
+    first = remediation.create_service_restart_request(
+        "linux-mcp-agent-recovery-demo.service",
+        "The demo service is unavailable.",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+        requests_dir=requests,
+        ttl_seconds=60,
+    )
+    first_path = requests / f"{first['requestId']}.json"
+    payload = json.loads(first_path.read_text(encoding="utf-8"))
+    payload["expiresAt"] = (datetime.now(UTC) - timedelta(seconds=1)).isoformat()
+    first_path.write_text(json.dumps(payload), encoding="utf-8")
+    first_path.chmod(0o600)
+
+    second = remediation.create_service_restart_request(
+        "linux-mcp-agent-recovery-demo.service",
+        "The demo service is unavailable again.",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+        requests_dir=requests,
+        ttl_seconds=60,
+    )
+
+    assert not first_path.exists()
+    assert (requests / f"{second['requestId']}.json").exists()
+
+
 def test_create_request_rejects_unapproved_service_and_bad_reason(tmp_path: Path) -> None:
     with pytest.raises(remediation.RemediationError, match="allowlist"):
         remediation.create_service_restart_request(
