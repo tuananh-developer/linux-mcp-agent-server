@@ -206,6 +206,7 @@ usermod -aG systemd-journal "$SERVICE_USER"
 install -d -o root -g root -m 0755 "$INSTALL_DIR"
 install -d -o root -g "$SERVICE_USER" -m 0750 "$CONFIG_DIR"
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/lib/linux-mcp-agent
+install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/lib/linux-mcp-agent/remediation/requests
 install -d -o root -g root -m 0700 /var/lib/linux-mcp-agent-admin/processed
 install -d -o root -g root -m 0750 /var/log/linux-mcp-agent
 install -d -o root -g root -m 0755 /var/cache/linux-mcp-agent/uv
