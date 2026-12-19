@@ -177,17 +177,11 @@ class Settings:
         ):
             raise ConfigurationError("ALLOWED_SYSTEMD_UNITS must contain valid .service unit names")
 
-        remediation_policy_file = Path(
-            os.getenv("REMEDIATION_POLICY_FILE", "/etc/linux-mcp-agent/remediation-policy.json")
-        ).expanduser()
-        remediation_requests_dir = Path(
-            os.getenv("REMEDIATION_REQUESTS_DIR", "/var/lib/linux-mcp-agent/remediation/requests")
-        ).expanduser()
-        if (
-            not remediation_policy_file.is_absolute() or ".." in remediation_policy_file.parts
-            or not remediation_requests_dir.is_absolute() or ".." in remediation_requests_dir.parts
-        ):
-            raise ConfigurationError("Remediation paths must be absolute and must not contain traversal")
+        # These paths are fixed to match the separate root-only approval CLI.
+        # Do not allow the unprivileged MCP process and privileged reviewer to
+        # consult different policy or request directories.
+        remediation_policy_file = Path("/etc/linux-mcp-agent/remediation-policy.json")
+        remediation_requests_dir = Path("/var/lib/linux-mcp-agent/remediation/requests")
         try:
             remediation_policy = load_remediation_policy(remediation_policy_file)
         except RemediationError as exc:
