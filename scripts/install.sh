@@ -206,6 +206,8 @@ usermod -aG systemd-journal "$SERVICE_USER"
 install -d -o root -g root -m 0755 "$INSTALL_DIR"
 install -d -o root -g "$SERVICE_USER" -m 0750 "$CONFIG_DIR"
 install -d -o "$SERVICE_USER" -g "$SERVICE_USER" -m 0700 /var/lib/linux-mcp-agent
+install -d -o root -g root -m 0700 /var/lib/linux-mcp-agent-admin/processed
+install -d -o root -g root -m 0750 /var/log/linux-mcp-agent
 install -d -o root -g root -m 0755 /var/cache/linux-mcp-agent/uv
 
 log "Copying application files"
@@ -262,6 +264,8 @@ MAX_LOG_OUTPUT_BYTES=65536
 LOG_LEVEL=INFO
 MCP_INTROSPECTION_CACHE_TTL_SECONDS=30.0
 ALLOWED_SYSTEMD_UNITS=ssh.service,cron.service,systemd-timesyncd.service
+REMEDIATION_POLICY_FILE=$CONFIG_DIR/remediation-policy.json
+REMEDIATION_REQUESTS_DIR=/var/lib/linux-mcp-agent/remediation/requests
 SYSTEMCTL_PATH=/usr/bin/systemctl
 CPU_WARNING_THRESHOLD_PERCENT=85
 MEMORY_WARNING_THRESHOLD_PERCENT=90
@@ -290,6 +294,10 @@ fi
 if [[ ! -f "$CONFIG_DIR/log-sources.json" ]]; then
   install -o root -g "$SERVICE_USER" -m 0640 \
     "$INSTALL_DIR/config/log-sources.example.json" "$CONFIG_DIR/log-sources.json"
+fi
+if [[ ! -f "$CONFIG_DIR/remediation-policy.json" ]]; then
+  install -o root -g "$SERVICE_USER" -m 0640 \
+    "$INSTALL_DIR/config/remediation-policy.example.json" "$CONFIG_DIR/remediation-policy.json"
 fi
 
 log "Installing Python $PYTHON_VERSION and project dependencies"
