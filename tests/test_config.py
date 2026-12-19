@@ -190,3 +190,50 @@ def test_rejects_systemctl_path_traversal(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("SYSTEMCTL_PATH", "/usr/bin/../bin/systemctl")
     with pytest.raises(ConfigurationError, match="SYSTEMCTL_PATH"):
         Settings.from_env()
+
+
+def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    policy = tmp_path / "remediation-policy.json"
+    policy.write_text(
+        '{"version":1,"allowed_restart_units":["linux-mcp-agent-recovery-demo.service"],'
+        '"request_ttl_seconds":600}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("REMEDIATION_POLICY_FILE", str(policy))
+    monkeypatch.setenv(
+        "REMEDIATION_REQUESTS_DIR",
+        str(tmp_path / "requests"),
+    )
+    monkeypatch.setenv(
+        "ALLOWED_SYSTEMD_UNITS",
+        "ssh.service,cron.service,linux-mcp-agent-recovery-demo.service",
+    )
+    settings = Settings.from_env()
+    assert settings.allowed_restart_units == ("linux-mcp-agent-recovery-demo.service",)
+    assert settings.remediation_request_ttl_seconds == 600
+    assert settings.remediation_requests_dir == tmp_path / "requests"
+
+
+def test_settings_rejects_restart_unit_missing_from_diagnostic_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
+) -> None:
+    policy = tmp_path / "remediation-policy.json"
+    policy.write_text(
+        '{"version":1,"allowed_restart_units":["linux-mcp-agent-recovery-demo.service"],'
+        '"request_ttl_seconds":300}',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("REMEDIATION_POLICY_FILE", str(policy))
+    monkeypatch.delenv("ALLOWED_SYSTEMD_UNITS", raising=False)
+    with pytest.raises(ConfigurationError, match="must also appear"):
+        Settings.from_env()
+
+
+def test_settings_rejects_relative_remediation_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("REMEDIATION_POLICY_FILE", "policy.json")
+    with pytest.raises(ConfigurationError, match="Remediation paths"):
+        Settings.from_env()
