@@ -149,7 +149,7 @@ def test_create_request_rejects_unapproved_service_and_bad_reason(tmp_path: Path
 def test_request_queue_is_bounded(tmp_path: Path) -> None:
     requests = tmp_path / "requests"
     requests.mkdir(mode=0o700)
-    for index in range(remediation._MAX_PENDING_REQUESTS):
+    for index in range(remediation.MAX_PENDING_REQUESTS):
         path = requests / f"{index:032x}.json"
         path.write_text("{}", encoding="utf-8")
         path.chmod(0o600)
