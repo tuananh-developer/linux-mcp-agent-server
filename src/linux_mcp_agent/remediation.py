@@ -11,13 +11,13 @@ import subprocess
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 _UNIT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}\.service$")
 _REQUEST_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 _MAX_POLICY_BYTES = 16_384
 _MAX_REQUEST_BYTES = 16_384
-_MAX_PENDING_REQUESTS = 32
+MAX_PENDING_REQUESTS = 32
 _PROTECTED_UNITS = frozenset(
     {
         "ssh.service", "sshd.service", "linux-mcp-agent.service",
@@ -86,23 +86,26 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
         if not require_root_owned and not path.exists() and not path.is_symlink():
             return RemediationPolicy(())
         raise
-    if not isinstance(payload, dict) or set(payload) != {
-        "version", "allowed_restart_units", "request_ttl_seconds",
-    }:
+    if not isinstance(payload, dict):
         raise RemediationError("The remediation policy has an unexpected structure")
-    version = payload.get("version")
-    units = payload.get("allowed_restart_units")
-    ttl = payload.get("request_ttl_seconds")
+    policy_payload = cast(dict[str, object], payload)
+    if set(policy_payload) != {"version", "allowed_restart_units", "request_ttl_seconds"}:
+        raise RemediationError("The remediation policy has an unexpected structure")
+    version = policy_payload.get("version")
+    raw_units = policy_payload.get("allowed_restart_units")
+    ttl = policy_payload.get("request_ttl_seconds")
     if isinstance(version, bool) or version != 1:
         raise RemediationError("Unsupported remediation policy version")
-    if (
-        not isinstance(units, list) or len(units) > 20
-        or any(not isinstance(unit, str) for unit in units)
-        or len(set(units)) != len(units)
-    ):
+    if not isinstance(raw_units, list) or len(raw_units) > 20:
         raise RemediationError("allowed_restart_units must be a unique list of at most 20 services")
-    for unit in units:
-        _validate_unit(unit)
+    units: list[str] = []
+    for raw_unit in raw_units:
+        if not isinstance(raw_unit, str):
+            raise RemediationError("allowed_restart_units must contain only service names")
+        _validate_unit(raw_unit)
+        units.append(raw_unit)
+    if len(set(units)) != len(units):
+        raise RemediationError("allowed_restart_units must not contain duplicates")
     if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= 1800:
         raise RemediationError("request_ttl_seconds must be an integer between 60 and 1800")
     return RemediationPolicy(tuple(units), ttl)
@@ -173,11 +176,11 @@ def create_service_restart_request(
     validated_unit = _validate_unit(unit)
     if validated_unit not in allowed_units:
         raise RemediationError("The requested service is not in the administrator restart allowlist")
-    if not isinstance(reason, str) or not 8 <= len(reason.strip()) <= 500 or not _safe_text(reason):
+    if not 8 <= len(reason.strip()) <= 500 or not _safe_text(reason):
         raise RemediationError("reason must contain 8-500 printable characters")
-    if not isinstance(requested_by, str) or len(requested_by) > 255 or not _safe_text(requested_by):
+    if len(requested_by) > 255 or not _safe_text(requested_by):
         raise RemediationError("The requester identity is invalid")
-    if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 1800:
+    if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 1800:
         raise RemediationError("The request lifetime must be between 60 and 1800 seconds")
     _ensure_private_request_directory(requests_dir)
     created = datetime.now(UTC)
@@ -254,17 +257,20 @@ def load_service_restart_request(
         if len(raw) > _MAX_REQUEST_BYTES:
             raise RemediationError("The remediation request exceeds its size limit")
         try:
-            payload = json.loads(raw)
+            raw_payload: object = json.loads(raw)
         except (json.JSONDecodeError, UnicodeDecodeError):
             raise RemediationError("The remediation request is not valid JSON") from None
     finally:
         if descriptor >= 0:
             os.close(descriptor)
 
+    if not isinstance(raw_payload, dict):
+        raise RemediationError("The remediation request has an unexpected structure")
+    payload = cast(dict[str, object], raw_payload)
     expected_keys = {
         "version", "requestId", "action", "unit", "reason", "requestedBy", "createdAt", "expiresAt",
     }
-    if not isinstance(payload, dict) or set(payload) != expected_keys:
+    if set(payload) != expected_keys:
         raise RemediationError("The remediation request has an unexpected structure")
     if (
         isinstance(payload.get("version"), bool) or payload.get("version") != 1
@@ -280,9 +286,13 @@ def load_service_restart_request(
         raise RemediationError("The remediation request reason is invalid")
     if not isinstance(requester, str) or len(requester) > 255 or not _safe_text(requester):
         raise RemediationError("The remediation requester identity is invalid")
+    created_raw = payload.get("createdAt")
+    expires_raw = payload.get("expiresAt")
+    if not isinstance(created_raw, str) or not isinstance(expires_raw, str):
+        raise RemediationError("The remediation request timestamps are invalid")
     try:
-        created = datetime.fromisoformat(str(payload.get("createdAt")))
-        expires = datetime.fromisoformat(str(payload.get("expiresAt")))
+        created = datetime.fromisoformat(created_raw)
+        expires = datetime.fromisoformat(expires_raw)
     except ValueError:
         raise RemediationError("The remediation request timestamps are invalid") from None
     if created.tzinfo is None or expires.tzinfo is None:
