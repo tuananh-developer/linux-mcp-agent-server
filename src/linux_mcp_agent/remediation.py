@@ -123,6 +123,43 @@ def _ensure_private_request_directory(path: Path) -> None:
         raise RemediationError("The remediation request directory must be private to the MCP service account")
 
 
+def _prune_expired_requests(requests_dir: Path, *, now: datetime) -> None:
+    """Remove only expired, private request files owned by this MCP service account."""
+    for path in requests_dir.glob("*.json"):
+        if not _REQUEST_ID_RE.fullmatch(path.stem):
+            continue
+        descriptor = -1
+        try:
+            descriptor = os.open(
+                path,
+                os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0),
+            )
+            metadata = os.fstat(descriptor)
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or stat.S_IMODE(metadata.st_mode) != 0o600
+                or metadata.st_size > _MAX_REQUEST_BYTES
+            ):
+                continue
+            with os.fdopen(descriptor, "rb") as stream:
+                descriptor = -1
+                payload = json.loads(stream.read(_MAX_REQUEST_BYTES + 1))
+            if not isinstance(payload, dict):
+                continue
+            expiry_raw = payload.get("expiresAt")
+            if not isinstance(expiry_raw, str):
+                continue
+            expiry = datetime.fromisoformat(expiry_raw)
+            if expiry.tzinfo is not None and expiry <= now:
+                path.unlink(missing_ok=True)
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            continue
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+
+
 def create_service_restart_request(
     unit: str,
     reason: str,
@@ -143,10 +180,11 @@ def create_service_restart_request(
     if isinstance(ttl_seconds, bool) or not isinstance(ttl_seconds, int) or not 60 <= ttl_seconds <= 1800:
         raise RemediationError("The request lifetime must be between 60 and 1800 seconds")
     _ensure_private_request_directory(requests_dir)
+    created = datetime.now(UTC)
+    _prune_expired_requests(requests_dir, now=created)
     if len(list(requests_dir.glob("*.json"))) >= _MAX_PENDING_REQUESTS:
         raise RemediationError("The pending remediation queue is full; ask an administrator to review it")
 
-    created = datetime.now(UTC)
     expires = created + timedelta(seconds=ttl_seconds)
     request_id = secrets.token_hex(16)
     request = {
