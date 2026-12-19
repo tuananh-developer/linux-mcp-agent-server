@@ -185,7 +185,7 @@ def create_service_restart_request(
     _ensure_private_request_directory(requests_dir)
     created = datetime.now(UTC)
     _prune_expired_requests(requests_dir, now=created)
-    if len(list(requests_dir.glob("*.json"))) >= _MAX_PENDING_REQUESTS:
+    if len(list(requests_dir.glob("*.json"))) >= MAX_PENDING_REQUESTS:
         raise RemediationError("The pending remediation queue is full; ask an administrator to review it")
 
     expires = created + timedelta(seconds=ttl_seconds)
