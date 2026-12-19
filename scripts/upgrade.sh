@@ -39,6 +39,7 @@ rsync -a --delete \
   "$ROOT/" "$INSTALL_DIR/"
 chown -R root:root "$INSTALL_DIR"
 
+install -d -o linux-mcp-agent -g linux-mcp-agent -m 0700 /var/lib/linux-mcp-agent/remediation/requests
 install -d -o root -g root -m 0700 /var/lib/linux-mcp-agent-admin/processed
 install -d -o root -g root -m 0750 /var/log/linux-mcp-agent
 if [[ ! -f "$CONFIG_DIR/remediation-policy.json" ]]; then
