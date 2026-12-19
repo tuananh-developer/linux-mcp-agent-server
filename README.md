@@ -1,6 +1,6 @@
 # Linux MCP Agent Server
 
-A read-only Linux observability MCP server for external Agentic AI clients. Built with Python 3.15.2 (the latest stable Python release on 2026-11-02) and the official MCP Python SDK 2.3.0. CI checks both Python 3.14.10 and 3.15.2 because some upstream package classifiers have not yet caught up with the newest interpreter. The primary acceptance environment is **Ubuntu 24.04 LTS**.
+A Linux observability MCP server with separately approved service recovery for external Agentic AI clients. Built with Python 3.15.2 (the latest stable Python release on 2026-11-02) and the official MCP Python SDK 2.3.0. CI checks both Python 3.14.10 and 3.15.2 because some upstream package classifiers have not yet caught up with the newest interpreter. The primary acceptance environment is **Ubuntu 24.04 LTS**.
 
 ## Browser dashboard
 
@@ -49,10 +49,25 @@ The server exposes:
 | Tool | `get_service_status` | Read-only status of allowlisted systemd services |
 | Tool | `check_port` | Single local TCP listener check on loopback |
 | Tool | `get_system_alerts` | CPU, memory and allowlisted-disk threshold alerts |
+| Tool | `request_service_restart` | Create a pending, administrator-approved restart proposal for an exact allowlisted service |
 | Resource | `linux://system/summary` | High-level JSON system and network summary |
 | Prompt | `health_check` | Safe, read-only health-check instructions |
 
-The AI assistant is optional and supports user-selected Gemini, OpenAI, OpenRouter, Anthropic, or local Ollama models. Hosted provider API keys can be saved per Keycloak subject in a server-side AES-256-GCM encrypted credential vault. Production systemd installs deliver the master key through systemd credentials; demo mode keeps a per-installation key in the signed-in user's private config directory. Ollama does not require an API key. The dashboard itself does not require an LLM, database, or provider API key. No arbitrary shell, destructive system operation, process command line or environment values are exposed.
+The AI assistant is optional and supports user-selected Gemini, OpenAI, OpenRouter, Anthropic, or local Ollama models. Hosted provider API keys can be saved per Keycloak subject in a server-side AES-256-GCM encrypted credential vault. Production systemd installs deliver the master key through systemd credentials; demo mode keeps a per-installation key in the signed-in user's private config directory. Ollama does not require an API key. The dashboard itself does not require an LLM, database, or provider API key. The MCP service has no service-mutation privilege and exposes no arbitrary shell. A separate root-only CLI can execute only one-time, unexpired, explicitly approved restarts from a root-owned allowlist; SSH, the MCP service, network managers and container runtimes are protected. No process command line or environment values are exposed.
+
+
+## Guarded service recovery
+
+The AI can create a pending restart proposal for a service that the administrator has explicitly allowlisted. The MCP process never executes service changes and never receives sudo or root privileges. A host administrator reviews and approves the exact request locally:
+
+```bash
+sudo /opt/linux-mcp-agent-server/.venv/bin/python \
+  /opt/linux-mcp-agent-server/scripts/remediation-admin.py list
+sudo /opt/linux-mcp-agent-server/.venv/bin/python \
+  /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve REQUEST_ID
+```
+
+Approval requires typing the exact service restart phrase. Requests expire, are single-use, and are recorded in the root-owned audit log at `/var/log/linux-mcp-agent/remediation.jsonl`. The default restart allowlist is empty. See [docs/13_installation.md](docs/13_installation.md#guarded-service-recovery) before enabling it. A safe loopback-only demo service is included.
 
 ## Architecture
 
