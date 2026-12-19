@@ -1,0 +1,210 @@
+from __future__ import annotations
+
+import json
+import os
+import stat
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+import linux_mcp_agent.remediation as remediation
+
+
+def write_policy(path: Path, *, units: list[str], ttl: int = 300) -> None:
+    path.write_text(
+        json.dumps(
+            {"version": 1, "allowed_restart_units": units, "request_ttl_seconds": ttl}
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o640)
+
+
+def test_missing_policy_disables_recovery(tmp_path: Path) -> None:
+    policy = remediation.load_remediation_policy(tmp_path / "missing.json")
+    assert policy.allowed_restart_units == ()
+    assert policy.request_ttl_seconds == 300
+
+
+def test_loads_exact_restart_allowlist(tmp_path: Path) -> None:
+    path = tmp_path / "policy.json"
+    write_policy(path, units=["linux-mcp-agent-recovery-demo.service"], ttl=600)
+    policy = remediation.load_remediation_policy(path)
+    assert policy.allowed_restart_units == ("linux-mcp-agent-recovery-demo.service",)
+    assert policy.request_ttl_seconds == 600
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "ssh.service", "sshd.service", "linux-mcp-agent.service", "docker.service",
+        "../demo.service", "demo.service;id", "demo",
+    ],
+)
+def test_policy_rejects_unsafe_or_critical_units(tmp_path: Path, unit: str) -> None:
+    path = tmp_path / "policy.json"
+    write_policy(path, units=[unit])
+    with pytest.raises(remediation.RemediationError):
+        remediation.load_remediation_policy(path)
+
+
+def test_policy_rejects_duplicate_or_invalid_ttl(tmp_path: Path) -> None:
+    path = tmp_path / "policy.json"
+    write_policy(path, units=["demo.service", "demo.service"])
+    with pytest.raises(remediation.RemediationError):
+        remediation.load_remediation_policy(path)
+    write_policy(path, units=[], ttl=30)
+    with pytest.raises(remediation.RemediationError):
+        remediation.load_remediation_policy(path)
+
+
+def test_policy_root_ownership_is_required_for_admin_reads(tmp_path: Path) -> None:
+    path = tmp_path / "policy.json"
+    write_policy(path, units=[])
+    with pytest.raises(remediation.RemediationError, match="root-owned"):
+        remediation.load_remediation_policy(path, require_root_owned=True)
+
+
+def test_create_request_is_pending_and_never_executes_systemctl(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = tmp_path / "requests"
+    invoked = False
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> Any:
+        nonlocal invoked
+        invoked = True
+        raise AssertionError("MCP request creation must not execute systemctl")
+
+    monkeypatch.setattr(remediation.subprocess, "run", forbidden)
+    result = remediation.create_service_restart_request(
+        "linux-mcp-agent-recovery-demo.service",
+        "The demo web service is unavailable.",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+        requests_dir=requests,
+        requested_by="test-subject",
+    )
+    request_path = requests / f"{result['requestId']}.json"
+    assert result["status"] == "pending_approval"
+    assert result["executionPerformed"] is False
+    assert request_path.exists()
+    assert stat.S_IMODE(request_path.stat().st_mode) == 0o600
+    assert invoked is False
+
+
+def test_create_request_rejects_unapproved_service_and_bad_reason(tmp_path: Path) -> None:
+    with pytest.raises(remediation.RemediationError, match="allowlist"):
+        remediation.create_service_restart_request(
+            "ssh.service",
+            "Restart ssh service now.",
+            allowed_units=("ssh.service",),
+            requests_dir=tmp_path / "requests",
+        )
+    with pytest.raises(remediation.RemediationError, match="reason"):
+        remediation.create_service_restart_request(
+            "linux-mcp-agent-recovery-demo.service",
+            "no",
+            allowed_units=("linux-mcp-agent-recovery-demo.service",),
+            requests_dir=tmp_path / "requests",
+        )
+
+
+def test_request_queue_is_bounded(tmp_path: Path) -> None:
+    requests = tmp_path / "requests"
+    requests.mkdir(mode=0o700)
+    for index in range(remediation._MAX_PENDING_REQUESTS):
+        path = requests / f"{index:032x}.json"
+        path.write_text("{}", encoding="utf-8")
+        path.chmod(0o600)
+    with pytest.raises(remediation.RemediationError, match="queue is full"):
+        remediation.create_service_restart_request(
+            "linux-mcp-agent-recovery-demo.service",
+            "The demo service is unavailable.",
+            allowed_units=("linux-mcp-agent-recovery-demo.service",),
+            requests_dir=requests,
+        )
+
+
+def test_load_request_validates_owner_and_expiry(tmp_path: Path) -> None:
+    result = remediation.create_service_restart_request(
+        "linux-mcp-agent-recovery-demo.service",
+        "The demo service is unavailable.",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+        requests_dir=tmp_path / "requests",
+    )
+    request = remediation.load_service_restart_request(
+        result["requestId"],
+        tmp_path / "requests",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+        expected_owner_uid=os.geteuid(),
+        ttl_seconds=300,
+    )
+    assert request["unit"] == "linux-mcp-agent-recovery-demo.service"
+    with pytest.raises(remediation.RemediationError, match="owner"):
+        remediation.load_service_restart_request(
+            result["requestId"],
+            tmp_path / "requests",
+            allowed_units=("linux-mcp-agent-recovery-demo.service",),
+            expected_owner_uid=os.geteuid() + 1,
+            ttl_seconds=300,
+        )
+
+
+def test_load_request_rejects_expired_and_symlinked_files(tmp_path: Path) -> None:
+    result = remediation.create_service_restart_request(
+        "linux-mcp-agent-recovery-demo.service",
+        "The demo service is unavailable.",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+        requests_dir=tmp_path / "requests",
+        ttl_seconds=60,
+    )
+    now = datetime.now(UTC) + timedelta(minutes=5)
+    with pytest.raises(remediation.RemediationError, match="expired"):
+        remediation.load_service_restart_request(
+            result["requestId"],
+            tmp_path / "requests",
+            allowed_units=("linux-mcp-agent-recovery-demo.service",),
+            expected_owner_uid=os.geteuid(),
+            ttl_seconds=60,
+            now=now,
+        )
+    path = tmp_path / "requests" / f"{result['requestId']}.json"
+    target = tmp_path / "target.json"
+    path.rename(target)
+    path.symlink_to(target)
+    with pytest.raises(remediation.RemediationError):
+        remediation.load_service_restart_request(
+            result["requestId"],
+            tmp_path / "requests",
+            allowed_units=("linux-mcp-agent-recovery-demo.service",),
+            expected_owner_uid=os.geteuid(),
+            ttl_seconds=60,
+        )
+
+
+def test_restart_executor_uses_fixed_argv_and_verifies_active(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def fake_run(command: list[str], **kwargs: Any) -> Any:
+        calls.append((command, kwargs))
+        return type("Result", (), {"returncode": 0, "stdout": "active\n"})()
+
+    monkeypatch.setattr(remediation.subprocess, "run", fake_run)
+    result = remediation.restart_service_and_verify(
+        "linux-mcp-agent-recovery-demo.service",
+        allowed_units=("linux-mcp-agent-recovery-demo.service",),
+    )
+    assert result["status"] == "verified_active"
+    assert result["verifiedActive"] is True
+    assert calls[0][0] == [
+        "/usr/bin/systemctl", "restart", "linux-mcp-agent-recovery-demo.service",
+    ]
+    assert calls[0][1]["shell"] is False
+    assert calls[1][0] == [
+        "/usr/bin/systemctl", "is-active", "linux-mcp-agent-recovery-demo.service",
+    ]
