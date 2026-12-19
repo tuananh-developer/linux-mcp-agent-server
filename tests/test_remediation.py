@@ -28,6 +28,13 @@ def test_missing_policy_disables_recovery(tmp_path: Path) -> None:
     assert policy.request_ttl_seconds == 300
 
 
+def test_dangling_policy_symlink_does_not_disable_recovery(tmp_path: Path) -> None:
+    policy_path = tmp_path / "remediation-policy.json"
+    policy_path.symlink_to(tmp_path / "missing-target.json")
+    with pytest.raises(remediation.RemediationError):
+        remediation.load_remediation_policy(policy_path)
+
+
 def test_loads_exact_restart_allowlist(tmp_path: Path) -> None:
     path = tmp_path / "policy.json"
     write_policy(path, units=["linux-mcp-agent-recovery-demo.service"], ttl=600)
