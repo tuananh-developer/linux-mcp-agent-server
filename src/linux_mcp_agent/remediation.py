@@ -83,7 +83,7 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
     try:
         payload = _read_json_file(path, max_bytes=_MAX_POLICY_BYTES, require_root_owned=require_root_owned)
     except RemediationError:
-        if not path.exists() and not require_root_owned:
+        if not require_root_owned and not path.exists() and not path.is_symlink():
             return RemediationPolicy(())
         raise
     if not isinstance(payload, dict) or set(payload) != {
