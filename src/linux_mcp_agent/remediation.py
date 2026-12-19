@@ -96,10 +96,13 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
     ttl = policy_payload.get("request_ttl_seconds")
     if isinstance(version, bool) or version != 1:
         raise RemediationError("Unsupported remediation policy version")
-    if not isinstance(raw_units, list) or len(raw_units) > 20:
+    if not isinstance(raw_units, list):
+        raise RemediationError("allowed_restart_units must be a unique list of at most 20 services")
+    raw_unit_values = cast(list[object], raw_units)
+    if len(raw_unit_values) > 20:
         raise RemediationError("allowed_restart_units must be a unique list of at most 20 services")
     units: list[str] = []
-    for raw_unit in raw_units:
+    for raw_unit in raw_unit_values:
         if not isinstance(raw_unit, str):
             raise RemediationError("allowed_restart_units must contain only service names")
         _validate_unit(raw_unit)
