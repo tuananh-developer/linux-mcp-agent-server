@@ -130,7 +130,7 @@ def test_expired_requests_are_pruned_before_enforcing_queue_limit(tmp_path: Path
 
 
 def test_create_request_rejects_unapproved_service_and_bad_reason(tmp_path: Path) -> None:
-    with pytest.raises(remediation.RemediationError, match="critical|allowlist"):
+    with pytest.raises(remediation.RemediationError, match=r"critical|allowlist"):
         remediation.create_service_restart_request(
             "ssh.service",
             "Restart ssh service now.",
