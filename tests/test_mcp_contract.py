@@ -33,6 +33,7 @@ async def test_server_registers_the_required_mcp_interface(
         "get_service_status",
         "check_port",
         "get_system_alerts",
+        "request_service_restart",
     }
     assert [str(resource.uri) for resource in resources] == ["linux://system/summary"]
     assert [prompt.name for prompt in prompts] == ["health_check"]
@@ -65,6 +66,7 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "get_service_status",
             "check_port",
             "get_system_alerts",
+        "request_service_restart",
         }
         assert [str(resource.uri) for resource in resources.resources] == [
             "linux://system/summary"
@@ -85,6 +87,16 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             result = await client.call_tool(name, arguments)
             assert result.is_error is not True, name
             assert result.content, name
+
+        # Proposal calls are discoverable but fail closed until an administrator configures policy.
+        proposal = await client.call_tool(
+            "request_service_restart",
+            {
+                "unit": "linux-mcp-agent-recovery-demo.service",
+                "reason": "The local recovery demo is not responding.",
+            },
+        )
+        assert proposal.is_error is True
 
         summary = await client.read_resource("linux://system/summary")
         assert len(summary.contents) == 1
