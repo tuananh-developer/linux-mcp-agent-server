@@ -81,6 +81,69 @@ sudo bash scripts/doctor.sh
 
 The application binds to `127.0.0.1:3002`. Caddy exposes the dashboard, assistant and MCP endpoints on TCP 443.
 
+
+## Guarded service recovery
+
+Service recovery is disabled by default. The MCP service account remains non-root and cannot restart services. AI requests only create pending proposals; a root administrator must approve an exact action locally.
+
+The installer creates:
+
+- `/etc/linux-mcp-agent/remediation-policy.json` — root-owned, readable by the MCP service account, with an empty restart allowlist by default.
+- `/var/lib/linux-mcp-agent/remediation/requests` — private pending-request storage owned by `linux-mcp-agent`.
+- `/var/lib/linux-mcp-agent-admin/processed` — root-only one-time approval markers.
+- `/var/log/linux-mcp-agent/remediation.jsonl` — root-owned audit log.
+
+### Enable the safe demonstration service
+
+First install the optional loopback-only demo unit. It runs as `nobody` and only serves a fixed health response on `127.0.0.1:38080`:
+
+```bash
+sudo install -o root -g root -m 0644 \
+  /opt/linux-mcp-agent-server/deploy/systemd/linux-mcp-agent-recovery-demo.service \
+  /etc/systemd/system/linux-mcp-agent-recovery-demo.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now linux-mcp-agent-recovery-demo.service
+```
+
+Add the demo unit to both policy layers. In `/etc/linux-mcp-agent/server.env`, append it to `ALLOWED_SYSTEMD_UNITS`. In `/etc/linux-mcp-agent/remediation-policy.json`, set:
+
+```json
+{
+  "version": 1,
+  "allowed_restart_units": ["linux-mcp-agent-recovery-demo.service"],
+  "request_ttl_seconds": 300
+}
+```
+
+Never add `ssh.service`, `linux-mcp-agent.service`, network managers, D-Bus, journald or Docker/container runtimes. The implementation blocks these critical units even if they are accidentally added to the policy. Restart the MCP application after changing either file:
+
+```bash
+sudo systemctl restart linux-mcp-agent.service
+curl --fail http://127.0.0.1:38080/health
+```
+
+### Request, review and approve
+
+Ask the AI assistant to diagnose the demo service and, only when appropriate, request a restart. The `request_service_restart` MCP tool creates a pending proposal; it does not execute systemctl. On the host, review pending requests:
+
+```bash
+sudo /opt/linux-mcp-agent-server/.venv/bin/python \
+  /opt/linux-mcp-agent-server/scripts/remediation-admin.py list
+```
+
+Approve one exact request:
+
+```bash
+sudo /opt/linux-mcp-agent-server/.venv/bin/python \
+  /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve REQUEST_ID
+```
+
+The CLI displays the exact unit, reason, requester and expiry. Approval requires typing `RESTART linux-mcp-agent-recovery-demo.service`. Use `reject REQUEST_ID` to reject a proposal. Requests expire after the configured TTL and cannot be processed twice. After approval, ask the AI to check the service again; it must use read-only diagnostics to verify the result.
+
+Audit records are written to `/var/log/linux-mcp-agent/remediation.jsonl`. The CLI requires root, validates the root-owned policy and service-owned request file, and invokes a fixed `systemctl restart UNIT` argument vector without a shell. It does not accept arbitrary commands.
+
+Existing installations receive the empty default policy and admin directories through `scripts/upgrade.sh`. Recovery remains disabled until an administrator explicitly configures both allowlists.
+
 ## Upgrade
 
 Use a fresh repository clone or pull the latest `main` in your existing clone. From the repository root:
