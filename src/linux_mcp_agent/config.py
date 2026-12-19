@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from linux_mcp_agent.remediation import RemediationError, load_remediation_policy
+
 
 class ConfigurationError(ValueError):
     """Raised when an unsafe or incomplete configuration is supplied."""
@@ -58,6 +60,10 @@ class Settings:
     required_audience: str
     allowed_disk_paths: tuple[str, ...]
     allowed_systemd_units: tuple[str, ...]
+    remediation_policy_file: Path
+    remediation_requests_dir: Path
+    allowed_restart_units: tuple[str, ...]
+    remediation_request_ttl_seconds: int
     systemctl_path: str
     cpu_warning_threshold_percent: float
     memory_warning_threshold_percent: float
@@ -166,10 +172,30 @@ class Settings:
             ("ssh.service", "cron.service", "systemd-timesyncd.service"),
         )
         if any(
-            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}\.service", unit)
+            not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,127}\\.service", unit)
             for unit in allowed_systemd_units
         ):
             raise ConfigurationError("ALLOWED_SYSTEMD_UNITS must contain valid .service unit names")
+
+        remediation_policy_file = Path(
+            os.getenv("REMEDIATION_POLICY_FILE", "/etc/linux-mcp-agent/remediation-policy.json")
+        ).expanduser()
+        remediation_requests_dir = Path(
+            os.getenv("REMEDIATION_REQUESTS_DIR", "/var/lib/linux-mcp-agent/remediation/requests")
+        ).expanduser()
+        if (
+            not remediation_policy_file.is_absolute() or ".." in remediation_policy_file.parts
+            or not remediation_requests_dir.is_absolute() or ".." in remediation_requests_dir.parts
+        ):
+            raise ConfigurationError("Remediation paths must be absolute and must not contain traversal")
+        try:
+            remediation_policy = load_remediation_policy(remediation_policy_file)
+        except RemediationError as exc:
+            raise ConfigurationError(f"Invalid remediation policy: {exc}") from exc
+        if not set(remediation_policy.allowed_restart_units).issubset(allowed_systemd_units):
+            raise ConfigurationError(
+                "Every restart-allowlisted unit must also appear in ALLOWED_SYSTEMD_UNITS"
+            )
 
         settings = cls(
             app_env=app_env,
@@ -192,6 +218,10 @@ class Settings:
             required_audience=audience,
             allowed_disk_paths=allowed_disks,
             allowed_systemd_units=allowed_systemd_units,
+            remediation_policy_file=remediation_policy_file,
+            remediation_requests_dir=remediation_requests_dir,
+            allowed_restart_units=remediation_policy.allowed_restart_units,
+            remediation_request_ttl_seconds=remediation_policy.request_ttl_seconds,
             systemctl_path=systemctl_path,
             cpu_warning_threshold_percent=cpu_threshold,
             memory_warning_threshold_percent=memory_threshold,
