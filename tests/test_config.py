@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from linux_mcp_agent.config import ConfigurationError, Settings
@@ -194,7 +196,7 @@ def test_rejects_systemctl_path_traversal(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     policy = tmp_path / "remediation-policy.json"
     policy.write_text(
