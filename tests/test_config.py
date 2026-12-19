@@ -221,7 +221,7 @@ def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
 
 def test_settings_rejects_restart_unit_missing_from_diagnostic_allowlist(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     policy = tmp_path / "remediation-policy.json"
     policy.write_text(
