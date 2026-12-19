@@ -9,6 +9,18 @@ from linux_mcp_agent.config import ConfigurationError, Settings
 from linux_mcp_agent.remediation import RemediationPolicy
 
 
+def _demo_policy_600(_path: Path) -> RemediationPolicy:
+    return RemediationPolicy(("linux-mcp-agent-recovery-demo.service",), 600)
+
+
+def _demo_policy_300(_path: Path) -> RemediationPolicy:
+    return RemediationPolicy(("linux-mcp-agent-recovery-demo.service",), 300)
+
+
+def _empty_recovery_policy(_path: Path) -> RemediationPolicy:
+    return RemediationPolicy((), 300)
+
+
 @pytest.mark.parametrize("audience", ["https://mcp.home.arpa/mcp", "https://mcp.home.arpa/mcp/"])
 def test_accepts_matching_resource_and_audience(
     monkeypatch: pytest.MonkeyPatch, audience: str,
@@ -202,10 +214,7 @@ def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
     monkeypatch.setattr(
         config_module,
         "load_remediation_policy",
-        lambda _path: RemediationPolicy(
-            ("linux-mcp-agent-recovery-demo.service",),
-            600,
-        ),
+        _demo_policy_600,
     )
     monkeypatch.setenv(
         "ALLOWED_SYSTEMD_UNITS",
@@ -224,10 +233,7 @@ def test_settings_rejects_restart_unit_missing_from_diagnostic_allowlist(
     monkeypatch.setattr(
         config_module,
         "load_remediation_policy",
-        lambda _path: RemediationPolicy(
-            ("linux-mcp-agent-recovery-demo.service",),
-            300,
-        ),
+        _demo_policy_300,
     )
     monkeypatch.delenv("ALLOWED_SYSTEMD_UNITS", raising=False)
     with pytest.raises(ConfigurationError, match="must also appear"):
@@ -240,7 +246,7 @@ def test_settings_ignores_environment_overrides_for_privileged_remediation_paths
     monkeypatch.setattr(
         config_module,
         "load_remediation_policy",
-        lambda _path: RemediationPolicy((), 300),
+        _empty_recovery_policy,
     )
     monkeypatch.setenv("REMEDIATION_POLICY_FILE", "/tmp/untrusted-policy.json")
     monkeypatch.setenv("REMEDIATION_REQUESTS_DIR", "/tmp/untrusted-requests")
