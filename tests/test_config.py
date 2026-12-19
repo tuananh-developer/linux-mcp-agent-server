@@ -4,7 +4,9 @@ from pathlib import Path
 
 import pytest
 
+import linux_mcp_agent.config as config_module
 from linux_mcp_agent.config import ConfigurationError, Settings
+from linux_mcp_agent.remediation import RemediationPolicy
 
 
 @pytest.mark.parametrize("audience", ["https://mcp.home.arpa/mcp", "https://mcp.home.arpa/mcp/"])
@@ -196,18 +198,14 @@ def test_rejects_systemctl_path_traversal(monkeypatch: pytest.MonkeyPatch) -> No
 
 def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
-    policy = tmp_path / "remediation-policy.json"
-    policy.write_text(
-        '{"version":1,"allowed_restart_units":["linux-mcp-agent-recovery-demo.service"],'
-        '"request_ttl_seconds":600}',
-        encoding="utf-8",
-    )
-    monkeypatch.setenv("REMEDIATION_POLICY_FILE", str(policy))
-    monkeypatch.setenv(
-        "REMEDIATION_REQUESTS_DIR",
-        str(tmp_path / "requests"),
+    monkeypatch.setattr(
+        config_module,
+        "load_remediation_policy",
+        lambda _path: RemediationPolicy(
+            ("linux-mcp-agent-recovery-demo.service",),
+            600,
+        ),
     )
     monkeypatch.setenv(
         "ALLOWED_SYSTEMD_UNITS",
@@ -216,26 +214,36 @@ def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
     settings = Settings.from_env()
     assert settings.allowed_restart_units == ("linux-mcp-agent-recovery-demo.service",)
     assert settings.remediation_request_ttl_seconds == 600
-    assert settings.remediation_requests_dir == tmp_path / "requests"
+    assert settings.remediation_policy_file == Path("/etc/linux-mcp-agent/remediation-policy.json")
+    assert settings.remediation_requests_dir == Path("/var/lib/linux-mcp-agent/remediation/requests")
 
 
 def test_settings_rejects_restart_unit_missing_from_diagnostic_allowlist(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
 ) -> None:
-    policy = tmp_path / "remediation-policy.json"
-    policy.write_text(
-        '{"version":1,"allowed_restart_units":["linux-mcp-agent-recovery-demo.service"],'
-        '"request_ttl_seconds":300}',
-        encoding="utf-8",
+    monkeypatch.setattr(
+        config_module,
+        "load_remediation_policy",
+        lambda _path: RemediationPolicy(
+            ("linux-mcp-agent-recovery-demo.service",),
+            300,
+        ),
     )
-    monkeypatch.setenv("REMEDIATION_POLICY_FILE", str(policy))
     monkeypatch.delenv("ALLOWED_SYSTEMD_UNITS", raising=False)
     with pytest.raises(ConfigurationError, match="must also appear"):
         Settings.from_env()
 
 
-def test_settings_rejects_relative_remediation_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("REMEDIATION_POLICY_FILE", "policy.json")
-    with pytest.raises(ConfigurationError, match="Remediation paths"):
-        Settings.from_env()
+def test_settings_ignores_environment_overrides_for_privileged_remediation_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        config_module,
+        "load_remediation_policy",
+        lambda _path: RemediationPolicy((), 300),
+    )
+    monkeypatch.setenv("REMEDIATION_POLICY_FILE", "/tmp/untrusted-policy.json")
+    monkeypatch.setenv("REMEDIATION_REQUESTS_DIR", "/tmp/untrusted-requests")
+    settings = Settings.from_env()
+    assert settings.remediation_policy_file == Path("/etc/linux-mcp-agent/remediation-policy.json")
+    assert settings.remediation_requests_dir == Path("/var/lib/linux-mcp-agent/remediation/requests")
