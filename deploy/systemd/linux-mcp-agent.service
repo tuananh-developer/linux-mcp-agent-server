@@ -1,5 +1,5 @@
 [Unit]
-Description=Linux MCP Agent Server (read-only observability)
+Description=Linux MCP Agent Server (observability and pending recovery proposals)
 Documentation=https://github.com/tuananh-developer/linux-mcp-agent-server
 Wants=network-online.target docker.service
 After=network-online.target systemd-journald.service docker.service
