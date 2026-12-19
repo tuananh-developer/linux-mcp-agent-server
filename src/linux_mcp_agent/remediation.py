@@ -153,7 +153,7 @@ def _prune_expired_requests(requests_dir: Path, *, now: datetime) -> None:
             expiry = datetime.fromisoformat(expiry_raw)
             if expiry.tzinfo is not None and expiry <= now:
                 path.unlink(missing_ok=True)
-        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+        except (OSError, ValueError, TypeError):
             continue
         finally:
             if descriptor >= 0:
