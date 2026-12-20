@@ -184,6 +184,7 @@ async def test_mounted_asgi_app_starts_and_stops_mcp_session_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     settings = Settings.from_env()
     app = build_asgi_app(settings)
 
