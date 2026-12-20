@@ -34,6 +34,8 @@ async def test_server_registers_the_required_mcp_interface(
         "check_port",
         "get_system_alerts",
         "request_service_restart",
+        "get_active_incidents",
+        "plan_incident_remediation",
     }
     assert [str(resource.uri) for resource in resources] == ["linux://system/summary"]
     assert [prompt.name for prompt in prompts] == ["health_check"]
