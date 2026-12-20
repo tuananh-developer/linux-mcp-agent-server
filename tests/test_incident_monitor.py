@@ -112,10 +112,8 @@ def test_collect_findings_uses_thresholds_and_only_configured_services(
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
     settings = Settings.from_env()
 
-    monkeypatch.setattr(
-        incident_monitor,
-        "get_system_alerts",
-        lambda *_args, **_kwargs: {
+    def fake_system_alerts(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
             "timestamp": "2026-12-20T08:00:00Z",
             "alerts": [
                 {
@@ -125,20 +123,22 @@ def test_collect_findings_uses_thresholds_and_only_configured_services(
                     "message": "CPU threshold exceeded",
                 },
             ],
-        },
-    )
-    monkeypatch.setattr(
-        incident_monitor,
-        "get_service_status",
-        lambda unit, *_args, **_kwargs: {
+        }
+
+    def fake_service_status(
+        unit: str, *_args: Any, **_kwargs: Any
+    ) -> dict[str, Any]:
+        return {
             "unit": unit,
             "timestamp": "2026-12-20T08:00:00Z",
             "loadState": "loaded",
             "activeState": "inactive",
             "subState": "dead",
             "result": "exit-code",
-        },
-    )
+        }
+
+    monkeypatch.setattr(incident_monitor, "get_system_alerts", fake_system_alerts)
+    monkeypatch.setattr(incident_monitor, "get_service_status", fake_service_status)
 
     findings = incident_monitor.collect_findings(settings)
     assert {item["category"] for item in findings} == {
@@ -161,11 +161,10 @@ def test_service_status_command_error_is_not_reported_as_outage(
     monkeypatch.setenv("MONITORED_SYSTEMD_UNITS", "demo.service")
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
     settings = Settings.from_env()
-    monkeypatch.setattr(
-        incident_monitor,
-        "get_system_alerts",
-        lambda *_args, **_kwargs: {"timestamp": "2026-12-20T08:00:00Z", "alerts": []},
-    )
+    def fake_empty_alerts(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"timestamp": "2026-12-20T08:00:00Z", "alerts": []}
+
+    monkeypatch.setattr(incident_monitor, "get_system_alerts", fake_empty_alerts)
 
     def unavailable(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise RuntimeError("systemctl timed out")
