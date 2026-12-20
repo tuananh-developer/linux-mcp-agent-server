@@ -305,7 +305,7 @@ def collect_findings(settings: Settings) -> list[dict[str, Any]]:
             evidence = {"unit": unit, "checkError": str(exc)[:240]}
             findings.append(
                 {
-                    "fingerprint": f"service-check:{unit}",
+                    "fingerprint": f"service:{unit}",
                     "severity": "warning",
                     "category": "service_check_failed",
                     "title": f"Could not check monitored service: {unit}",
