@@ -194,7 +194,7 @@ class IncidentStore:
                 self._write(resolved)
 
         self._prune()
-        return self.list_incidents(status="active", limit=50)
+        return list(self.list_incidents(status="active", limit=50)["incidents"])
 
     def _prune(self) -> None:
         records = self._records()
