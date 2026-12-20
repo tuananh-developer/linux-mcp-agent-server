@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -45,7 +46,7 @@ async def test_server_registers_the_required_mcp_interface(
 @pytest.mark.asyncio
 async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
     monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
