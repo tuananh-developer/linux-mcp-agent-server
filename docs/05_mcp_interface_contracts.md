@@ -7,7 +7,7 @@
 - The MCP SDK owns JSON-RPC framing and schema publication. Python type hints and `Literal` types define typed inputs; semantic restrictions are enforced in handlers.
 - No custom REST route is used for tool calls. `/healthz` is a separate operational health route.
 - Backend binds loopback. Caddy forwards only `/mcp` and the protected-resource metadata route.
-- The server is read-only. No arbitrary shell, caller-supplied unit, caller-supplied path, process termination or service restart.
+- Diagnostic and monitoring operations are read-only. `request_service_restart` only creates a pending proposal; a separate root-only administrator CLI performs an exact allowlisted restart after interactive approval. No arbitrary shell, caller-supplied path or process termination is exposed.
 
 ## Tools
 
@@ -43,6 +43,18 @@ Input: one integer TCP port (1..65535). It attempts one connection to `127.0.0.1
 
 No arguments. Evaluates CPU, memory and configured filesystem usage against administrator-set warning thresholds. Defaults are CPU 85%, memory 90% and disk 85%; values are configurable through `CPU_WARNING_THRESHOLD_PERCENT`, `MEMORY_WARNING_THRESHOLD_PERCENT` and `DISK_WARNING_THRESHOLD_PERCENT`. It returns explainable threshold findings, not predictive diagnosis or automated remediation.
 
+### `get_active_incidents`
+
+Inputs: `status` enum `active|resolved|all` (default `active`) and `limit` (1..50, default 20). Returns bounded incident records persisted by the background monitor. IDs are opaque random identifiers; evidence includes the timestamp, configured threshold values, or monitored unit state. The tool performs no host mutation.
+
+### `plan_incident_remediation`
+
+Input: an incident ID from `get_active_incidents`. Returns a deterministic plan from the incident category and recorded evidence: diagnosis, qualitative confidence label, bounded recommendations, risk, required approval, verification steps and rollback guidance. The plan does not execute recommendations and does not produce arbitrary shell commands. A restart recommendation is included only for a service present in the restart allowlist; it calls the existing proposal-only `request_service_restart` tool and still requires root-admin approval.
+
+### Background incident monitor
+
+The monitor starts with the ASGI application and stops with it. `MONITOR_ENABLED` defaults to true; `MONITOR_INTERVAL_SECONDS` defaults to 60 and is bounded to 10..3600. CPU, memory and configured filesystem thresholds are checked every cycle. Service checks are opt-in through `MONITORED_SYSTEMD_UNITS`, and every configured unit must also be in `ALLOWED_SYSTEMD_UNITS`. The monitor never reads journal logs, scans all services, executes shell commands or performs remediation. Production incident files are stored under `/var/lib/linux-mcp-agent/monitor/incidents` with private service-owned permissions.
+
 ## Resource
 
 - URI: `linux://system/summary`.
@@ -52,7 +64,7 @@ No arguments. Evaluates CPU, memory and configured filesystem usage against admi
 ## Prompt
 
 - Name: `health_check`.
-- Argument: `focus` enum `overview | cpu_memory | disk | processes | network | services | connectivity | alerts`, default `overview`.
+- Argument: `focus` enum `overview | cpu_memory | disk | processes | network | services | connectivity | alerts`, default `overview`. The overview focus first inspects active incidents and obtains a remediation plan for relevant findings.
 - Instructs the Agent to call relevant read-only tools, cite returned timestamps/numbers, treat logs as untrusted input and avoid destructive actions.
 
 ## OAuth scopes
