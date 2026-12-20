@@ -49,12 +49,20 @@ The server exposes:
 | Tool | `get_service_status` | Read-only status of allowlisted systemd services |
 | Tool | `check_port` | Single local TCP listener check on loopback |
 | Tool | `get_system_alerts` | CPU, memory and allowlisted-disk threshold alerts |
+| Tool | `get_active_incidents` | Active/resolved incidents detected by the background monitor |
+| Tool | `plan_incident_remediation` | Evidence-based recommendations; never executes changes |
 | Tool | `request_service_restart` | Create a pending, administrator-approved restart proposal for an exact allowlisted service |
 | Resource | `linux://system/summary` | High-level JSON system and network summary |
 | Prompt | `health_check` | Safe, read-only health-check instructions |
 
 The AI assistant is optional and supports user-selected Gemini, OpenAI, OpenRouter, Anthropic, or local Ollama models. Hosted provider API keys can be saved per Keycloak subject in a server-side AES-256-GCM encrypted credential vault. Production systemd installs deliver the master key through systemd credentials; demo mode keeps a per-installation key in the signed-in user's private config directory. Ollama does not require an API key. The dashboard itself does not require an LLM, database, or provider API key. The MCP service has no service-mutation privilege and exposes no arbitrary shell. A separate root-only CLI can execute only one-time, unexpired, explicitly approved restarts from a root-owned allowlist; SSH, the MCP service, network managers and container runtimes are protected. No process command line or environment values are exposed.
 
+
+## Background incident monitoring and AI planning
+
+The monitor runs in the MCP application's background lifecycle. By default it checks configured CPU, memory and disk thresholds every 60 seconds. Systemd service checks are opt-in: add exact units to both `ALLOWED_SYSTEMD_UNITS` and `MONITORED_SYSTEMD_UNITS`. Incidents are stored in the private service state directory and transition between active and resolved.
+
+The dashboard displays active incidents. The AI assistant can inspect them with `get_active_incidents` and produce a bounded plan with `plan_incident_remediation`. Plans explain evidence, risk, verification and approval requirements. They do not issue shell commands or mutate the host. The monitor does not automatically read logs or attempt to monitor every service.
 
 ## Guarded service recovery
 
