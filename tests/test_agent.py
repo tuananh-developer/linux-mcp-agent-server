@@ -28,6 +28,7 @@ def test_client_rejects_invalid_conversation_role(role: object) -> None:
 async def test_model_gateway_uses_server_tool_schemas_and_filters_logs(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AGENT_PROVIDER", "ollama")
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     monkeypatch.setenv("MCP_PORT", "3002")
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "127.0.0.1:3002")
     monkeypatch.setenv("AGENT_ENABLED", "true")
@@ -64,6 +65,7 @@ async def test_model_gateway_uses_server_tool_schemas_and_filters_logs(monkeypat
 @pytest.mark.asyncio
 async def test_agent_gateway_requires_bearer_in_keycloak_mode(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTH_MODE", "keycloak")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     monkeypatch.setenv("MCP_INTROSPECTION_CLIENT_ID", "test-client")
     monkeypatch.setenv("MCP_INTROSPECTION_CLIENT_SECRET", "test-secret")
     monkeypatch.setenv("MCP_PORT", "3002")
