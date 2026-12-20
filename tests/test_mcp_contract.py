@@ -69,6 +69,8 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "check_port",
             "get_system_alerts",
             "request_service_restart",
+            "get_active_incidents",
+            "plan_incident_remediation",
         }
         assert [str(resource.uri) for resource in resources.resources] == [
             "linux://system/summary"
