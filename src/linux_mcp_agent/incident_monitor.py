@@ -303,7 +303,17 @@ def collect_findings(settings: Settings) -> list[dict[str, Any]]:
             summary = f"Monitored service {unit} is not active"
         except (RuntimeError, ValueError) as exc:
             evidence = {"unit": unit, "checkError": str(exc)[:240]}
-            summary = f"Could not verify monitored service {unit}"
+            findings.append(
+                {
+                    "fingerprint": f"service-check:{unit}",
+                    "severity": "warning",
+                    "category": "service_check_failed",
+                    "title": f"Could not check monitored service: {unit}",
+                    "summary": f"Monitoring could not verify service {unit}; this is not proof that the service is down.",
+                    "evidence": evidence,
+                }
+            )
+            continue
         findings.append(
             {
                 "fingerprint": f"service:{unit}",
