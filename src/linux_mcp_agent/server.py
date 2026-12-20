@@ -6,7 +6,7 @@ import asyncio
 import json
 import logging
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -244,10 +244,8 @@ def build_asgi_app(settings: Settings) -> Starlette:
                 yield
             finally:
                 monitor_task.cancel()
-                try:
+                with suppress(asyncio.CancelledError):
                     await monitor_task
-                except asyncio.CancelledError:
-                    pass
 
     # Keep health checks outside the MCP bearer-auth sub-application and before Mount("/").
     return Starlette(
