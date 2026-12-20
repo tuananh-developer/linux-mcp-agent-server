@@ -29,6 +29,7 @@ def rpc_result(response: httpx2.Response) -> dict[str, Any]:
 async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     monkeypatch.setenv("MCP_PORT", "3002")
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "127.0.0.1:3002")
     monkeypatch.setenv("ALLOWED_DISK_PATHS", "/")
@@ -109,6 +110,7 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
 @pytest.mark.asyncio
 async def test_dashboard_shell_does_not_bypass_mcp_auth(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AUTH_MODE", "keycloak")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     monkeypatch.setenv("MCP_INTROSPECTION_CLIENT_ID", "test-client")
     monkeypatch.setenv("MCP_INTROSPECTION_CLIENT_SECRET", "not-a-real-secret")
     monkeypatch.setenv("MCP_PORT", "3002")
