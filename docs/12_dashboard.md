@@ -5,9 +5,10 @@ The browser dashboard is served at / and /dashboard; the optional AI assistant i
 ## Data flow
 
 - The browser creates a same-origin MCP Streamable HTTP client for /mcp.
-- It discovers the MCP tool registry and requires all eight read-only tools before marking the dashboard connected.
-- The overview periodically invokes get_system_metrics, get_disk_usage, list_processes, get_network_stats, get_system_alerts, get_service_status, and check_port.
+- It discovers the MCP tool registry and requires the original eight diagnostic tools plus `get_active_incidents` before marking the dashboard connected.
+- The overview periodically invokes get_system_metrics, get_disk_usage, list_processes, get_network_stats, get_system_alerts, get_active_incidents, get_service_status, and check_port.
 - Network panels calculate current RX/TX throughput from consecutive cumulative counter samples while retaining total bytes received/sent; the first sample establishes the baseline.
+- The incident panel lists active incidents detected by the server-side background monitor, including severity, first-seen time and occurrence count; it links to the AI assistant for evidence-based analysis.
 - Overall connection state distinguishes healthy, degraded, expired-auth and offline states. Expired or insufficient Keycloak tokens trigger reconnection instead of leaving a stale connected indicator.
 - The process table can be sorted by CPU or RAM and filtered by process name. The service, single-port, and log panels remain explicit, read-only checks.
 - HTTP 502/503/504 responses identify the Caddy-to-MCP upstream problem instead of showing a generic connection failure. Partial failures remain visible per dashboard panel.
@@ -22,7 +23,7 @@ The browser dashboard is served at / and /dashboard; the optional AI assistant i
 - The MCP bearer token is held in JavaScript memory only. It is not persisted to localStorage or cookies. Provider API keys are a separate credential type: when the user explicitly opts in, they are saved encrypted on the MCP host and are never returned to the browser.
 - Browser requests are same-origin and carry the same bearer token to the MCP endpoint. The browser cannot choose an arbitrary host, shell command, remote port target, or filesystem path.
 - The dashboard uses textContent for host-provided values and log output; it does not render process names or journal messages as HTML.
-- The dashboard is read-only. It does not start/stop services, terminate processes, edit files, or issue remote scans.
+- The dashboard remains read-only. It does not start/stop services, terminate processes, edit files, or issue remote scans. The incident panel only reads monitor records; service recovery still goes through the separate root-only approval CLI.
 - Network counters are cumulative byte counters, not calculated throughput rates.
 - Service inspection remains constrained by ALLOWED_SYSTEMD_UNITS; a service that is not allowlisted is shown as unavailable.
 
