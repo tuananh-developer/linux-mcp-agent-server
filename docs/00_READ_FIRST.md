@@ -1,6 +1,6 @@
 # Read this first
 
-**Linux MCP Agent Server** is an MCP server for Linux observability, background incident detection and administrator-approved service recovery. It does not host an LLM; the external Agent/MCP Client owns model selection and inference. The external Agent/MCP Client owns model selection, inference, tool selection, credentials and provider fallback.
+**Linux MCP Agent Server** is an MCP server for Linux observability, background incident detection and administrator-approved service recovery. It does not host an LLM; the external Agent/MCP Client owns model selection, inference, tool selection, credentials and provider fallback.
 
 ## Locked baseline (02/11/2026)
 
