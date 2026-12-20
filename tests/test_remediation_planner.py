@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-
 import pytest
 
 from linux_mcp_agent.remediation_planner import build_remediation_plan
