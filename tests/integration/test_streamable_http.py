@@ -62,6 +62,8 @@ async def test_official_client_uses_real_streamable_http_transport(
                     "check_port",
                     "get_system_alerts",
                     "request_service_restart",
+        "get_active_incidents",
+        "plan_incident_remediation",
                 }
 
                 metrics = await client.call_tool("get_system_metrics")
