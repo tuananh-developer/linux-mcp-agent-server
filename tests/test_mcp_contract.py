@@ -9,6 +9,7 @@ from mcp.server.auth.provider import AccessToken
 from starlette.routing import Mount, Route
 
 from linux_mcp_agent.config import Settings
+from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.server import build_asgi_app, build_mcp_server
 
 
@@ -44,8 +45,10 @@ async def test_server_registers_the_required_mcp_interface(
 @pytest.mark.asyncio
 async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path,
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
     def fake_service_status(unit: str, *_args: Any) -> dict[str, object]:
         return {"unit": unit, "activeState": "active", "status": "ok"}
 
@@ -91,6 +94,38 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             result = await client.call_tool(name, arguments)
             assert result.is_error is not True, name
             assert result.content, name
+
+        incident = IncidentStore(settings.monitor_incidents_dir).reconcile(
+            [
+                {
+                    "fingerprint": "threshold:cpu:",
+                    "severity": "warning",
+                    "category": "cpu_threshold",
+                    "title": "CPU threshold exceeded",
+                    "summary": "CPU usage is above its configured warning threshold.",
+                    "evidence": {
+                        "metric": "cpu",
+                        "currentPercent": 91,
+                        "thresholdPercent": 85,
+                        "observedAt": "2026-12-20T08:00:00Z",
+                    },
+                }
+            ]
+        )[0]
+        incidents = await client.call_tool(
+            "get_active_incidents", {"status": "active", "limit": 10}
+        )
+        assert incidents.is_error is not True
+        assert incidents.content
+        plan = await client.call_tool(
+            "plan_incident_remediation", {"incident_id": incident["incidentId"]}
+        )
+        assert plan.is_error is not True
+        assert plan.content
+        plan_text = " ".join(
+            str(getattr(item, "text", "")) for item in plan.content
+        )
+        assert "plan_only" in plan_text
 
         # Proposal calls are discoverable but fail closed until an administrator configures policy.
         proposal = await client.call_tool(
