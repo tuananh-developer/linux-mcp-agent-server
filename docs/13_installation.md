@@ -144,6 +144,28 @@ Audit records are written to `/var/log/linux-mcp-agent/remediation.jsonl`. The C
 
 Existing installations receive the empty default policy and admin directories through `scripts/upgrade.sh`. Recovery remains disabled until an administrator explicitly configures both allowlists.
 
+## Background incident monitoring
+
+The background monitor is enabled by default and runs in the MCP process. It checks CPU, memory and configured filesystem thresholds every 60 seconds, storing incidents under `/var/lib/linux-mcp-agent/monitor/incidents`. The dashboard's **Phát hiện sự cố** panel shows active incidents; the AI assistant can inspect one with `get_active_incidents` and generate a plan with `plan_incident_remediation`.
+
+Systemd service monitoring is opt-in. First confirm that the unit is already in `ALLOWED_SYSTEMD_UNITS`, then edit `/etc/linux-mcp-agent/server.env` and add its exact name to `MONITORED_SYSTEMD_UNITS`:
+
+```dotenv
+MONITOR_ENABLED=true
+MONITOR_INTERVAL_SECONDS=60
+MONITORED_SYSTEMD_UNITS=cron.service,systemd-timesyncd.service
+```
+
+Restart the MCP application to apply the configuration:
+
+```bash
+sudo systemctl restart linux-mcp-agent.service
+```
+
+The monitor never reads logs automatically, scans every systemd unit, executes shell commands or changes the host. It tracks only the configured thresholds and explicitly selected services. When a service is down, the planner may recommend an approved restart only if the exact unit is in the administrator restart allowlist. The AI planner itself never executes the restart; the root-only CLI approval procedure above remains mandatory.
+
+To pause background checks without removing settings, set `MONITOR_ENABLED=false` and restart the MCP application. The incident history is retained.
+
 ## Upgrade
 
 Use a fresh repository clone or pull the latest `main` in your existing clone. From the repository root:
