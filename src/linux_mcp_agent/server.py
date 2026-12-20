@@ -31,8 +31,10 @@ from linux_mcp_agent.diagnostics import (
     get_service_status,
     get_system_alerts,
 )
+from linux_mcp_agent.incident_monitor import IncidentStore, monitor_loop
 from linux_mcp_agent.log_reader import load_log_sources, read_allowed_log
 from linux_mcp_agent.remediation import create_service_restart_request
+from linux_mcp_agent.remediation_planner import build_remediation_plan
 from linux_mcp_agent.system import (
     get_disk_usage,
     get_system_metrics,
@@ -62,6 +64,7 @@ def build_mcp_server(settings: Settings) -> MCPServer:
         auth=auth_settings,
     )
     sources = load_log_sources(settings.log_sources_file)
+    incident_store = IncidentStore(settings.monitor_incidents_dir)
 
     @mcp.tool(name="get_system_metrics")
     async def get_system_metrics_tool() -> dict[str, object]:
@@ -147,6 +150,24 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             requested_by=requested_by if isinstance(requested_by, str) else "unknown",
         )
 
+    @mcp.tool(name="get_active_incidents")
+    async def get_active_incidents_tool(
+        status: Literal["active", "resolved", "all"] = "active",
+        limit: int = 20,
+    ) -> dict[str, object]:
+        """Return recent incidents detected by the background read-only monitor."""
+        return await asyncio.to_thread(
+            incident_store.list_incidents, status=status, limit=limit
+        )
+
+    @mcp.tool(name="plan_incident_remediation")
+    async def plan_incident_remediation_tool(incident_id: str) -> dict[str, object]:
+        """Build an evidence-bound remediation plan; this tool never executes changes."""
+        incident = await asyncio.to_thread(incident_store.get_incident, incident_id)
+        return build_remediation_plan(
+            incident, allowed_restart_units=settings.allowed_restart_units
+        )
+
     @mcp.resource("linux://system/summary", mime_type="application/json")
     async def system_summary_resource() -> str:
         """Return a high-level JSON summary of the Linux host; no secrets or raw logs."""
@@ -170,7 +191,7 @@ def build_mcp_server(settings: Settings) -> MCPServer:
     ) -> str:
         """Guide an agent through a read-only Linux health check."""
         guidance = {
-            "overview": "Call get_system_metrics, get_disk_usage, list_processes, get_network_stats, and get_system_alerts for a concise host overview. Inspect a service only when its exact unit is administrator-allowlisted.",
+            "overview": "Call get_active_incidents first, then get_system_metrics, get_disk_usage, list_processes, get_network_stats, and get_system_alerts. For each active incident, call plan_incident_remediation and explain the evidence, safe diagnostic steps, and any approval requirement.",
             "cpu_memory": "Call get_system_metrics and get_system_alerts; explain CPU and memory with timestamps and the thresholds returned by the server.",
             "disk": "Call get_disk_usage and get_system_alerts; compare filesystem usage only with the configured threshold returned by the server.",
             "processes": "Call list_processes sorted by CPU and identify high CPU/RSS processes without suggesting destructive actions.",
@@ -218,7 +239,15 @@ def build_asgi_app(settings: Settings) -> Starlette:
         # Mounting an MCP ASGI app disables its built-in lifespan; the host app must
         # own the session manager or the first Streamable HTTP request fails.
         async with mcp.session_manager.run():
-            yield
+            monitor_task = asyncio.create_task(monitor_loop(settings))
+            try:
+                yield
+            finally:
+                monitor_task.cancel()
+                try:
+                    await monitor_task
+                except asyncio.CancelledError:
+                    pass
 
     # Keep health checks outside the MCP bearer-auth sub-application and before Mount("/").
     return Starlette(
