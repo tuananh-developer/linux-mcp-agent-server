@@ -1,6 +1,6 @@
 # Read this first
 
-**Linux MCP Agent Server** is a read-only MCP server for Linux observability. It does not host an LLM and does not implement an Agent runtime. The external Agent/MCP Client owns model selection, inference, tool selection, credentials and provider fallback.
+**Linux MCP Agent Server** is an MCP server for Linux observability, background incident detection and administrator-approved service recovery. It does not host an LLM; the external Agent/MCP Client owns model selection and inference. The external Agent/MCP Client owns model selection, inference, tool selection, credentials and provider fallback.
 
 ## Locked baseline (02/11/2026)
 
@@ -19,7 +19,7 @@ Exact direct versions are pinned in `pyproject.toml`. Generate and commit `uv.lo
 
 ## MCP interface
 
-Tools (11): `get_system_metrics`, `get_disk_usage`, `list_processes`, `read_allowed_log`, `get_network_stats`, `get_service_status`, `check_port`, `get_system_alerts`.
+Tools (11): `get_system_metrics`, `get_disk_usage`, `list_processes`, `read_allowed_log`, `get_network_stats`, `get_service_status`, `check_port`, `get_system_alerts`, `get_active_incidents`, `plan_incident_remediation`, `request_service_restart`.
 
 Resource: `linux://system/summary` (system, disk and network snapshot).
 
