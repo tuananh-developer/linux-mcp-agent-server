@@ -39,6 +39,22 @@ def test_planner_rejects_invalid_incident() -> None:
         build_remediation_plan({"incidentId": "../bad", "status": "pending", "category": "cpu", "evidence": {}})
 
 
+def test_failed_service_check_plan_only_recommends_retry() -> None:
+    plan = build_remediation_plan(
+        {
+            "incidentId": "c" * 32,
+            "status": "active",
+            "category": "service_check_failed",
+            "evidence": {"unit": "demo.service", "checkError": "systemctl timed out"},
+        },
+        allowed_restart_units=("demo.service",),
+    )
+    recommendation = plan["recommendations"][0]
+    assert recommendation["tool"] == "get_service_status"
+    assert recommendation["requiresApproval"] is False
+    assert plan["executionPerformed"] is False
+
+
 def test_resolved_incident_does_not_offer_mutating_action() -> None:
     plan = build_remediation_plan(
         {
