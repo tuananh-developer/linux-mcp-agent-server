@@ -33,6 +33,9 @@ EXPECTED_TOOLS = {
     "get_service_status",
     "check_port",
     "get_system_alerts",
+    "request_service_restart",
+    "get_active_incidents",
+    "plan_incident_remediation",
 }
 
 
@@ -476,7 +479,7 @@ def run_acceptance_demo(client: StreamableHttpMcpClient) -> tuple[int, int]:
             print("FAIL: Missing tools: " + ", ".join(sorted(missing)))
         else:
             passed += 1
-            print("PASS: All 8 required tools are registered")
+            print("PASS: All required tools are registered")
 
     resources_list = record("Resources discovery", lambda: client.rpc("resources/list"))
     if resources_list is not None:
@@ -515,6 +518,7 @@ def run_acceptance_demo(client: StreamableHttpMcpClient) -> tuple[int, int]:
         ("get_service_status", {"unit": "ssh.service"}),
         ("check_port", {"port": 3002}),
         ("get_system_alerts", {}),
+        ("get_active_incidents", {"status": "active", "limit": 10}),
     ]
     for name, arguments in calls:
         if name not in discovered_tools:
