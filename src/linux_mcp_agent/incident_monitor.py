@@ -233,7 +233,7 @@ class IncidentStore:
         }
 
     def get_incident(self, incident_id: str) -> dict[str, Any]:
-        if not isinstance(incident_id, str) or not _INCIDENT_ID_RE.fullmatch(incident_id):
+        if not _INCIDENT_ID_RE.fullmatch(incident_id):
             raise ValueError("Invalid incident ID")
         self._ensure_directory()
         record = self._read_record(self.directory / f"{incident_id}.json")
@@ -274,13 +274,16 @@ def collect_findings(settings: Settings) -> list[dict[str, Any]]:
             if isinstance(current, (int, float)) and current >= 95
             else "warning"
         )
+        message = alert.get("message")
+        if not isinstance(message, str):
+            message = "Configured system threshold exceeded"
         findings.append(
             {
                 "fingerprint": fingerprint,
                 "severity": severity,
                 "category": f"{metric}_threshold",
                 "title": f"{metric.capitalize()} usage above configured threshold",
-                "summary": str(alert.get("message", "Configured system threshold exceeded")),
+                "summary": message[:1000],
                 "evidence": evidence,
             }
         )
