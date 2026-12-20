@@ -7,7 +7,7 @@
 - The MCP SDK owns JSON-RPC framing and schema publication. Python type hints and `Literal` types define typed inputs; semantic restrictions are enforced in handlers.
 - No custom REST route is used for tool calls. `/healthz` is a separate operational health route.
 - Backend binds loopback. Caddy forwards only `/mcp` and the protected-resource metadata route.
-- Diagnostic and monitoring operations are read-only. `request_service_restart` only creates a pending proposal; a separate root-only administrator CLI performs an exact allowlisted restart after interactive approval. No arbitrary shell, caller-supplied path or process termination is exposed.
+- Diagnostic and monitoring operations are read-only. `request_service_restart` only creates a pending proposal; a separate root-only administrator CLI performs an exact allowlisted restart after interactive approval. No arbitrary shell, caller-supplied unallowlisted unit/path or process termination is exposed.
 
 ## Tools
 
@@ -51,6 +51,10 @@ Inputs: `status` enum `active|resolved|all` (default `active`) and `limit` (1..5
 
 Input: an incident ID from `get_active_incidents`. Returns a deterministic plan from the incident category and recorded evidence: diagnosis, qualitative confidence label, bounded recommendations, risk, required approval, verification steps and rollback guidance. The plan does not execute recommendations and does not produce arbitrary shell commands. A restart recommendation is included only for a service present in the restart allowlist; it calls the existing proposal-only `request_service_restart` tool and still requires root-admin approval.
 
+### `request_service_restart`
+
+Inputs: an exact systemd `.service` unit and a reason (bounded text). The unit must appear in the root-owned restart policy and the diagnostic allowlist; protected units are rejected. The tool writes a pending, expiring, single-use request only. It never runs `systemctl restart`. A host administrator must inspect and approve the exact request using the separate root-only CLI, which records an audit event and verifies the service state after execution.
+
 ### Background incident monitor
 
 The monitor starts with the ASGI application and stops with it. `MONITOR_ENABLED` defaults to true; `MONITOR_INTERVAL_SECONDS` defaults to 60 and is bounded to 10..3600. CPU, memory and configured filesystem thresholds are checked every cycle. Service checks are opt-in through `MONITORED_SYSTEMD_UNITS`, and every configured unit must also be in `ALLOWED_SYSTEMD_UNITS`. The monitor never reads journal logs, scans all services, executes shell commands or performs remediation. Production incident files are stored under `/var/lib/linux-mcp-agent/monitor/incidents` with private service-owned permissions.
@@ -73,7 +77,7 @@ The monitor starts with the ASGI application and stops with it. `MONITOR_ENABLED
 |---|---|
 | `/mcp`, tool/resource/prompt discovery | `mcp.read` |
 | `read_allowed_log` | `mcp.read` and `mcp.logs.read` |
-| Other seven tools | `mcp.read` |
+| Other ten tools | `mcp.read` |
 
 ## Error semantics
 
