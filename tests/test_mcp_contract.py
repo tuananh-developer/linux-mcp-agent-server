@@ -50,11 +50,13 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
+    settings = Settings.from_env()
+
     def fake_service_status(unit: str, *_args: Any) -> dict[str, object]:
         return {"unit": unit, "activeState": "active", "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.get_service_status", fake_service_status)
-    server = build_mcp_server(Settings.from_env())
+    server = build_mcp_server(settings)
 
     # Client(server) uses the SDK's in-process MCP transport. The deployed
     # Streamable HTTP endpoint is verified separately on the acceptance host.
