@@ -1,0 +1,343 @@
+"""Periodic, bounded host checks with a small persistent incident history.
+
+The monitor only reads telemetry and configured systemd units. It never executes
+mutating commands, reads logs, or performs remediation.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import re
+import stat
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from linux_mcp_agent.config import Settings
+from linux_mcp_agent.diagnostics import get_service_status, get_system_alerts
+
+logger = logging.getLogger(__name__)
+
+_INCIDENT_ID_RE = re.compile(r"[a-f0-9]{32}\\Z")
+_MAX_HISTORY = 200
+_MAX_FINDINGS_PER_CYCLE = 128
+_MAX_RECORD_BYTES = 64 * 1024
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _iso(value: datetime | None = None) -> str:
+    return (value or _now()).isoformat(timespec="milliseconds")
+
+
+class IncidentStoreError(RuntimeError):
+    """Raised when the private incident store is unsafe or unreadable."""
+
+
+class IncidentStore:
+    """Persist bounded incident records in a service-private directory."""
+
+    def __init__(self, directory: Path) -> None:
+        self.directory = directory
+
+    def _ensure_directory(self) -> None:
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            metadata = self.directory.lstat()
+        except OSError as exc:
+            raise IncidentStoreError("Incident storage is unavailable") from exc
+        if (
+            not stat.S_ISDIR(metadata.st_mode)
+            or stat.S_ISLNK(metadata.st_mode)
+            or metadata.st_uid != os.geteuid()
+            or stat.S_IMODE(metadata.st_mode) & 0o077
+        ):
+            raise IncidentStoreError("Incident storage must be a private directory owned by the MCP service account")
+
+    def _read_record(self, path: Path) -> dict[str, Any] | None:
+        try:
+            metadata = path.lstat()
+            if (
+                not stat.S_ISREG(metadata.st_mode)
+                or stat.S_ISLNK(metadata.st_mode)
+                or metadata.st_uid != os.geteuid()
+                or stat.S_IMODE(metadata.st_mode) & 0o077
+                or metadata.st_size > _MAX_RECORD_BYTES
+            ):
+                return None
+            raw = path.read_text(encoding="utf-8")
+            value = json.loads(raw)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(value, dict) or value.get("incidentId") != path.stem:
+            return None
+        if value.get("status") not in {"active", "resolved"}:
+            return None
+        if not isinstance(value.get("fingerprint"), str):
+            return None
+        return value
+
+    def _records(self) -> list[dict[str, Any]]:
+        self._ensure_directory()
+        records: list[dict[str, Any]] = []
+        try:
+            paths = sorted(self.directory.glob("*.json"))[:_MAX_HISTORY + 32]
+        except OSError as exc:
+            raise IncidentStoreError("Could not list incident history") from exc
+        for path in paths:
+            record = self._read_record(path)
+            if record is not None:
+                records.append(record)
+        return records
+
+    def _write(self, record: dict[str, Any]) -> None:
+        self._ensure_directory()
+        target = self.directory / f"{record['incidentId']}.json"
+        descriptor = -1
+        temporary_path: Path | None = None
+        try:
+            descriptor, temporary = tempfile.mkstemp(
+                prefix=".incident-", suffix=".tmp", dir=self.directory
+            )
+            temporary_path = Path(temporary)
+            os.fchmod(descriptor, 0o600)
+            with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+                descriptor = -1
+                json.dump(record, stream, ensure_ascii=False, separators=(",", ":"))
+                stream.write("\\n")
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary_path, target)
+            directory_fd = os.open(self.directory, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+        except OSError as exc:
+            raise IncidentStoreError("Could not persist incident state") from exc
+        finally:
+            if descriptor >= 0:
+                os.close(descriptor)
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _public(record: dict[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in record.items() if key != "fingerprint"}
+
+    def reconcile(
+        self,
+        findings: list[dict[str, Any]],
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
+        """Upsert current findings and close incidents that are no longer present."""
+        if len(findings) > _MAX_FINDINGS_PER_CYCLE:
+            raise IncidentStoreError("Too many findings in one monitoring cycle")
+        timestamp = _iso(now)
+        records = self._records()
+        active_by_fingerprint = {
+            str(record["fingerprint"]): record
+            for record in records
+            if record.get("status") == "active"
+        }
+        seen: set[str] = set()
+
+        for finding in findings:
+            fingerprint = finding.get("fingerprint")
+            if not isinstance(fingerprint, str) or not 1 <= len(fingerprint) <= 256:
+                continue
+            if fingerprint in seen:
+                continue
+            seen.add(fingerprint)
+            existing = active_by_fingerprint.get(fingerprint)
+            if existing is None:
+                import secrets
+
+                record = {
+                    "incidentId": secrets.token_hex(16),
+                    "fingerprint": fingerprint,
+                    "status": "active",
+                    "severity": finding.get("severity", "warning"),
+                    "category": finding.get("category", "system"),
+                    "title": str(finding.get("title", "System alert"))[:160],
+                    "summary": str(finding.get("summary", ""))[:1000],
+                    "evidence": finding.get("evidence", {}),
+                    "firstSeenAt": timestamp,
+                    "lastSeenAt": timestamp,
+                    "occurrences": 1,
+                    "resolvedAt": None,
+                }
+            else:
+                record = dict(existing)
+                record["severity"] = finding.get("severity", record["severity"])
+                record["title"] = str(finding.get("title", record["title"]))[:160]
+                record["summary"] = str(finding.get("summary", record["summary"]))[:1000]
+                record["evidence"] = finding.get("evidence", record["evidence"])
+                record["lastSeenAt"] = timestamp
+                record["occurrences"] = min(int(record.get("occurrences", 1)) + 1, 1_000_000)
+                record["resolvedAt"] = None
+            self._write(record)
+
+        for fingerprint, record in active_by_fingerprint.items():
+            if fingerprint not in seen:
+                resolved = dict(record)
+                resolved["status"] = "resolved"
+                resolved["resolvedAt"] = timestamp
+                resolved["lastSeenAt"] = timestamp
+                self._write(resolved)
+
+        self._prune()
+        return self.list_incidents(status="active", limit=50)
+
+    def _prune(self) -> None:
+        records = self._records()
+        if len(records) <= _MAX_HISTORY:
+            return
+        resolved = sorted(
+            (record for record in records if record.get("status") == "resolved"),
+            key=lambda record: str(record.get("resolvedAt", "")),
+        )
+        for record in resolved[: max(0, len(records) - _MAX_HISTORY)]:
+            (self.directory / f"{record['incidentId']}.json").unlink(missing_ok=True)
+
+    def list_incidents(
+        self, *, status: str = "active", limit: int = 20
+    ) -> dict[str, Any]:
+        if status not in {"active", "resolved", "all"}:
+            raise ValueError("status must be active, resolved or all")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
+        records = self._records()
+        selected = [
+            record for record in records
+            if status == "all" or record.get("status") == status
+        ]
+        selected.sort(
+            key=lambda record: str(record.get("lastSeenAt", "")),
+            reverse=True,
+        )
+        public = [self._public(record) for record in selected[:limit]]
+        return {
+            "timestamp": _iso(),
+            "status": "ok",
+            "filter": status,
+            "count": len(public),
+            "incidents": public,
+        }
+
+    def get_incident(self, incident_id: str) -> dict[str, Any]:
+        if not isinstance(incident_id, str) or not _INCIDENT_ID_RE.fullmatch(incident_id):
+            raise ValueError("Invalid incident ID")
+        self._ensure_directory()
+        record = self._read_record(self.directory / f"{incident_id}.json")
+        if record is None:
+            raise ValueError("Incident was not found or is not readable")
+        return self._public(record)
+
+
+def collect_findings(settings: Settings) -> list[dict[str, Any]]:
+    """Collect only configured threshold alerts and explicitly monitored services."""
+    findings: list[dict[str, Any]] = []
+    alerts = get_system_alerts(
+        settings.allowed_disk_paths,
+        cpu_threshold_percent=settings.cpu_warning_threshold_percent,
+        memory_threshold_percent=settings.memory_warning_threshold_percent,
+        disk_threshold_percent=settings.disk_warning_threshold_percent,
+    )
+    for alert in alerts.get("alerts", []):
+        if not isinstance(alert, dict):
+            continue
+        metric = alert.get("metric")
+        if metric not in {"cpu", "memory", "disk"}:
+            continue
+        mount_point = alert.get("mountPoint")
+        fingerprint = f"threshold:{metric}:{mount_point if isinstance(mount_point, str) else ''}"
+        current = alert.get("currentPercent")
+        threshold = alert.get("thresholdPercent")
+        evidence: dict[str, Any] = {
+            "observedAt": alerts.get("timestamp"),
+            "metric": metric,
+            "currentPercent": current,
+            "thresholdPercent": threshold,
+        }
+        if isinstance(mount_point, str):
+            evidence["mountPoint"] = mount_point[:256]
+        severity = (
+            "critical"
+            if isinstance(current, (int, float)) and current >= 95
+            else "warning"
+        )
+        findings.append(
+            {
+                "fingerprint": fingerprint,
+                "severity": severity,
+                "category": f"{metric}_threshold",
+                "title": f"{metric.capitalize()} usage above configured threshold",
+                "summary": str(alert.get("message", "Configured system threshold exceeded")),
+                "evidence": evidence,
+            }
+        )
+
+    for unit in settings.monitored_systemd_units:
+        try:
+            service = get_service_status(
+                unit, settings.allowed_systemd_units, settings.systemctl_path
+            )
+            if service.get("activeState") == "active" and service.get("loadState") == "loaded":
+                continue
+            evidence = {
+                "observedAt": service.get("timestamp"),
+                "unit": unit,
+                "activeState": service.get("activeState"),
+                "subState": service.get("subState"),
+                "loadState": service.get("loadState"),
+                "result": service.get("result"),
+            }
+            summary = f"Monitored service {unit} is not active"
+        except (RuntimeError, ValueError) as exc:
+            evidence = {"unit": unit, "checkError": str(exc)[:240]}
+            summary = f"Could not verify monitored service {unit}"
+        findings.append(
+            {
+                "fingerprint": f"service:{unit}",
+                "severity": "critical",
+                "category": "service_unavailable",
+                "title": f"Monitored service unavailable: {unit}",
+                "summary": summary,
+                "evidence": evidence,
+            }
+        )
+    return findings
+
+
+def run_monitor_cycle(settings: Settings, store: IncidentStore) -> list[dict[str, Any]]:
+    """Run one read-only monitoring cycle and reconcile the incident store."""
+    return store.reconcile(collect_findings(settings))
+
+
+async def monitor_loop(settings: Settings) -> None:
+    """Run periodic checks for the lifetime of the ASGI application."""
+    if not settings.monitor_enabled:
+        logger.info("Background incident monitoring is disabled")
+        return
+    store = IncidentStore(settings.monitor_incidents_dir)
+    logger.info(
+        "Starting incident monitor (interval=%ss, monitored_services=%s)",
+        settings.monitor_interval_seconds,
+        len(settings.monitored_systemd_units),
+    )
+    while True:
+        try:
+            await asyncio.to_thread(run_monitor_cycle, settings, store)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("Incident monitoring cycle failed")
+        await asyncio.sleep(settings.monitor_interval_seconds)
