@@ -150,6 +150,34 @@ def test_collect_findings_uses_thresholds_and_only_configured_services(
     assert service["evidence"]["unit"] == "demo.service"
 
 
+def test_service_status_command_error_is_not_reported_as_outage(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("ALLOWED_SYSTEMD_UNITS", "demo.service")
+    monkeypatch.setenv("MONITORED_SYSTEMD_UNITS", "demo.service")
+    monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
+    settings = Settings.from_env()
+    monkeypatch.setattr(
+        incident_monitor,
+        "get_system_alerts",
+        lambda *_args, **_kwargs: {"timestamp": "2026-12-20T08:00:00Z", "alerts": []},
+    )
+
+    def unavailable(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("systemctl timed out")
+
+    monkeypatch.setattr(incident_monitor, "get_service_status", unavailable)
+    findings = incident_monitor.collect_findings(settings)
+    assert len(findings) == 1
+    assert findings[0]["category"] == "service_check_failed"
+    assert findings[0]["severity"] == "warning"
+    assert findings[0]["fingerprint"] == "service:demo.service"
+    assert "not proof" in findings[0]["summary"]
+
+
 def test_planner_returns_read_only_cpu_steps_and_no_execution(tmp_path: Path) -> None:
     store = IncidentStore(tmp_path / "incidents")
     finding = {
