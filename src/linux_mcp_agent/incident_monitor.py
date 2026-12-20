@@ -22,7 +22,7 @@ from linux_mcp_agent.diagnostics import get_service_status, get_system_alerts
 
 logger = logging.getLogger(__name__)
 
-_INCIDENT_ID_RE = re.compile(r"[a-f0-9]{32}\\Z")
+_INCIDENT_ID_RE = re.compile(r"[a-f0-9]{32}\Z")
 _MAX_HISTORY = 200
 _MAX_FINDINGS_PER_CYCLE = 128
 _MAX_RECORD_BYTES = 64 * 1024
@@ -110,7 +110,7 @@ class IncidentStore:
             with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                 descriptor = -1
                 json.dump(record, stream, ensure_ascii=False, separators=(",", ":"))
-                stream.write("\\n")
+                stream.write("\n")
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temporary_path, target)
