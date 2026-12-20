@@ -81,6 +81,22 @@ def build_remediation_plan(
             }
         )
         verification_steps.append("Recheck filesystem usage after any operator-approved cleanup.")
+    elif category == "service_check_failed":
+        unit = evidence.get("unit")
+        diagnosis = "The monitor could not verify the configured service state; this does not establish that the service is down."
+        confidence = "low"
+        recommendations.append(
+            {
+                "id": "retry_service_status_check",
+                "title": f"Retry the read-only status check for {unit or 'the monitored service'}",
+                "risk": "low",
+                "requiresApproval": False,
+                "tool": "get_service_status",
+                "arguments": {"unit": unit} if isinstance(unit, str) else {},
+                "reason": "The monitoring check itself failed. Confirm that systemd is reachable before treating this as a service outage.",
+            }
+        )
+        verification_steps.append("Retry get_service_status and confirm the service's load and active state.")
     elif category == "service_unavailable":
         unit = evidence.get("unit")
         diagnosis = "An explicitly monitored systemd service is not reported as active."
