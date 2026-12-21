@@ -26,13 +26,13 @@ from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
 from linux_mcp_agent.autonomous_analysis import autonomous_analysis_loop
 from linux_mcp_agent.config import Settings
 from linux_mcp_agent.dashboard import dashboard_routes
-from linux_mcp_agent.email_notifications import email_notification_loop
 from linux_mcp_agent.diagnostics import (
     check_port,
     get_network_stats,
     get_service_status,
     get_system_alerts,
 )
+from linux_mcp_agent.email_notifications import email_notification_loop
 from linux_mcp_agent.incident_monitor import IncidentStore, monitor_loop
 from linux_mcp_agent.log_reader import load_log_sources, read_allowed_log
 from linux_mcp_agent.remediation import create_service_restart_request
