@@ -385,7 +385,7 @@ async def test_failed_approved_command_generates_next_proposal_without_executing
     assert saved["proposedScript"] == result["proposedScript"]
 
 @pytest.mark.asyncio
-async def test_followup_provider_failure_marks_old_command_consumed(
+async def test_malformed_followup_retries_and_can_be_reanalyzed_without_rerun(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
