@@ -149,7 +149,7 @@ def load_shell_request(
 
 def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[str, Any]:
     """Run the exact reviewed script with bounded output and process-group timeout."""
-    if not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\\x00" in script or not _valid_script(script):
+    if not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The approved shell script is invalid")
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= _MAX_TIMEOUT:
         raise RemediationError("The shell execution timeout is invalid")
