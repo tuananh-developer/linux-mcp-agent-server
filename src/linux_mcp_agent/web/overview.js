@@ -61,7 +61,10 @@ approveButton.addEventListener('click',async()=>{
 if(!window.confirm('Xác nhận chạy chính xác script SHA-256 '+String(result.scriptSha256||'')+' với quyền root? Script có thể thay đổi hoặc phá hỏng hệ thống.'))return;
 approveButton.disabled=true;requestStatus.textContent='Đang chờ root executor…';
 try{
-const execution=await client.callTool('approve_shell_remediation',{request_id:result.requestId,script_sha256:result.scriptSha256});
+const token=await getAccessToken();if(!token)throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
+const response=await fetch('/dashboard/api/remediation/approve',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({request_id:result.requestId,script_sha256:result.scriptSha256}),cache:'no-store',credentials:'same-origin',redirect:'error'});
+const execution=await response.json().catch(()=>({}));
+if(!response.ok)throw new Error(String(execution.error||'HTTP '+response.status));
 requestStatus.textContent='Kết quả: '+String(execution.status||'unknown')+' · exit code '+String(execution.exitCode??'n/a')+' · Request '+String(execution.requestId||result.requestId);
 if(execution.stdout)requestStatus.textContent+=' · stdout: '+String(execution.stdout).slice(0,1500);
 if(execution.stderr)requestStatus.textContent+=' · stderr: '+String(execution.stderr).slice(0,1500);
