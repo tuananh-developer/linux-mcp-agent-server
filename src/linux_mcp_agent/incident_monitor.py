@@ -297,9 +297,9 @@ class IncidentStore:
                     not isinstance(proposed_script, str)
                     or not proposed_script.strip()
                     or len(proposed_script.encode("utf-8")) > 12_000
-                    or "\\x00" in proposed_script
+                    or "\x00" in proposed_script
                     or any(
-                        ord(character) < 32 and character not in "\\n\\t"
+                        ord(character) < 32 and character not in "\n\t"
                         for character in proposed_script
                     )
                 ):
