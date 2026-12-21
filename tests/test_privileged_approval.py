@@ -83,11 +83,24 @@ def test_root_approval_rejects_a_valid_but_non_allowlisted_subject(
         privileged_approval.require_approved_keycloak_token("opaque-access-token")
 
 
-def test_root_approval_rejects_inactive_or_wrong_audience_token(
+def test_root_approval_rejects_inactive_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     payload = approval_payload()
     payload["active"] = False
+    opener = FakeOpener(payload)
+    monkeypatch.setattr(privileged_approval, "_read_service_environment", approval_config)
+    monkeypatch.setattr(privileged_approval, "build_opener", lambda *_args, **_kwargs: opener)
+
+    with pytest.raises(privileged_approval.RemediationError, match="not on MCP_REMEDIATION_APPROVER_SUBJECTS"):
+        privileged_approval.require_approved_keycloak_token("opaque-access-token")
+
+
+def test_root_approval_rejects_wrong_audience_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = approval_payload()
+    payload["aud"] = ["https://wrong.example/mcp"]
     opener = FakeOpener(payload)
     monkeypatch.setattr(privileged_approval, "_read_service_environment", approval_config)
     monkeypatch.setattr(privileged_approval, "build_opener", lambda *_args, **_kwargs: opener)
