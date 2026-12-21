@@ -49,6 +49,7 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert overview_script.status_code == 200
         assert "REFRESH_INTERVAL_MS=5000" in overview_script.text
         assert "HISTORY_LIMIT=60" in overview_script.text
+        assert "incident.autoAnalysis" in overview_script.text
         assistant = await client.get("/assistant")
         assert assistant.status_code == 200
         assert 'id="chat-form"' in assistant.text
@@ -56,12 +57,16 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert 'id="bearer-token"' not in assistant.text
         assert 'id="agent-remember-key"' in assistant.text
         assert 'id="agent-remember-key" type="checkbox"' in assistant.text
+        assert 'id="agent-auto-analysis" type="checkbox"' in assistant.text
         assert "Lưu API key đã mã hóa trên MCP Server" in assistant.text
         agent_ui = await client.get("/dashboard/assets/agent-ui.js")
         assert agent_ui.status_code == 200
         assert "agent/credentials" in agent_ui.text
         assert "localStorage" not in agent_ui.text
         assert "credential_saved" in agent_ui.text
+        assert "refreshAutomationStatus" in agent_ui.text
+        assert "/agent/automation" in agent_ui.text
+        assert "Tự động dùng AI phân tích sự cố mới" in assistant.text
         for removed_screen in ("view-overview", "view-processes", "view-logs", "view-explorer"):
             assert f'id="{removed_screen}"' not in page.text
         assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
