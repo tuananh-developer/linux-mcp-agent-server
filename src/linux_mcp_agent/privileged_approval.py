@@ -1,0 +1,108 @@
+"""Independent Keycloak authorization for the privileged remediation CLI."""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import shlex
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import ProxyHandler, Request, build_opener
+
+from linux_mcp_agent.auth_claims import validate_introspection_payload
+from linux_mcp_agent.remediation import RemediationError
+
+_ENV_FILE = Path("/etc/linux-mcp-agent/server.env")
+_REQUIRED_APPROVAL_SCOPE = "mcp.remediate.approve"
+
+
+def _read_service_environment() -> dict[str, str]:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(_ENV_FILE, flags)
+    except OSError as exc:
+        raise RemediationError("Cannot read the protected MCP service environment") from exc
+    try:
+        metadata = os.fstat(fd)
+        if (
+            not os.path.isfile(_ENV_FILE)
+            or metadata.st_uid != 0
+            or metadata.st_mode & 0o022
+            or metadata.st_size > 65_536
+        ):
+            raise RemediationError("The MCP service environment file is not safely protected")
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = -1
+            lines = stream.readlines()
+    finally:
+        if fd >= 0:
+            os.close(fd)
+
+    wanted = {
+        "KEYCLOAK_ISSUER_URL",
+        "MCP_INTROSPECTION_URL",
+        "MCP_INTROSPECTION_CLIENT_ID",
+        "MCP_INTROSPECTION_CLIENT_SECRET",
+        "MCP_REQUIRED_AUDIENCE",
+        "MCP_REQUIRED_SCOPE",
+    }
+    values: dict[str, str] = {}
+    for raw_line in lines:
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, raw_value = line.split("=", 1)
+        key = key.strip()
+        if key not in wanted:
+            continue
+        try:
+            parts = shlex.split(raw_value, comments=True, posix=True)
+        except ValueError:
+            raise RemediationError("The MCP service environment has invalid quoting") from None
+        if len(parts) != 1:
+            raise RemediationError("The MCP service environment contains an invalid authorization setting")
+        values[key] = parts[0]
+    if wanted - values.keys() or not all(values.values()):
+        raise RemediationError("The MCP service environment lacks Keycloak approval settings")
+    return values
+
+
+def require_approved_keycloak_token(token: str) -> None:
+    """Re-introspect the caller token as root; never trust app-supplied scope claims."""
+    if not isinstance(token, str) or not 1 <= len(token) <= 8192 or not token.isascii():
+        raise RemediationError("A valid Keycloak access token is required for shell approval")
+    config = _read_service_environment()
+    credentials = (
+        config["MCP_INTROSPECTION_CLIENT_ID"] + ":" +
+        config["MCP_INTROSPECTION_CLIENT_SECRET"]
+    ).encode("ascii")
+    basic = base64.b64encode(credentials).decode("ascii")
+    body = urlencode({"token": token, "token_type_hint": "access_token"}).encode("ascii")
+    request = Request(
+        config["MCP_INTROSPECTION_URL"],
+        data=body,
+        headers={
+            "Authorization": "Basic " + basic,
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        opener = build_opener(ProxyHandler({}))
+        with opener.open(request, timeout=3.0) as response:
+            payload = json.loads(response.read(65_536).decode("utf-8"))
+    except Exception:
+        raise RemediationError("Keycloak could not validate the shell-approval token") from None
+    if not isinstance(payload, dict):
+        raise RemediationError("Keycloak returned an invalid token-introspection response")
+    claims = validate_introspection_payload(
+        payload,
+        issuer=config["KEYCLOAK_ISSUER_URL"],
+        audience=config["MCP_REQUIRED_AUDIENCE"],
+        required_scope=config["MCP_REQUIRED_SCOPE"],
+    )
+    if claims is None or _REQUIRED_APPROVAL_SCOPE not in claims["scopes"]:
+        raise RemediationError(
+            "The Keycloak token is not active for this MCP resource or lacks mcp.remediate.approve"
+        )
