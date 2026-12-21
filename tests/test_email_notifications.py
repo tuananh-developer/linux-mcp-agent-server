@@ -262,5 +262,6 @@ def test_email_worker_sends_at_most_one_message_per_cycle(
     assert len(sent) == 2
 
     process_email_notifications_once(settings, store, smtp_settings, now=120)
-    assert len(sent) == 3
+    # Both active incidents have now been delivered; no duplicate is sent.
+    assert len(sent) == 2
 
