@@ -309,6 +309,53 @@ class IncidentStore:
             self._write(record)
 
 
+    def update_email_notification(
+        self, incident_id: str, notification: dict[str, Any]
+    ) -> None:
+        """Atomically persist bounded email-delivery state without SMTP credentials."""
+        if not _INCIDENT_ID_RE.fullmatch(incident_id):
+            raise ValueError("Invalid incident ID")
+        alert_status = notification.get("alertStatus")
+        analysis_status = notification.get("analysisStatus")
+        if alert_status not in {"pending", "sent", "failed"}:
+            raise ValueError("Invalid email alert status")
+        if analysis_status not in {"waiting", "pending", "sent", "failed", "not_needed"}:
+            raise ValueError("Invalid email analysis status")
+
+        safe: dict[str, Any] = {}
+        for key, maximum in (("alertAttempts", 5), ("analysisAttempts", 5)):
+            value = notification.get(key, 0)
+            if type(value) is not int or not 0 <= value <= maximum:
+                raise ValueError(f"Invalid email notification field: {key}")
+            safe[key] = value
+        for key in ("alertRetryAt", "analysisRetryAt"):
+            value = notification.get(key, 0)
+            if type(value) is not int or value < 0:
+                raise ValueError(f"Invalid email notification field: {key}")
+            safe[key] = value
+        for key in ("alertSentAt", "analysisSentAt"):
+            value = notification.get(key)
+            if value is not None and (not isinstance(value, str) or len(value) > 64):
+                raise ValueError(f"Invalid email notification field: {key}")
+            safe[key] = value
+        for key in ("alertLastError", "analysisLastError"):
+            value = notification.get(key)
+            if value is not None and (not isinstance(value, str) or len(value) > 240):
+                raise ValueError(f"Invalid email notification field: {key}")
+            safe[key] = value
+        safe["alertStatus"] = alert_status
+        safe["analysisStatus"] = analysis_status
+
+        with self._lock:
+            self._ensure_directory()
+            path = self.directory / f"{incident_id}.json"
+            record = self._read_record(path)
+            if record is None:
+                raise ValueError("Incident was not found or is not readable")
+            record["emailNotification"] = safe
+            self._write(record)
+
+
 def collect_findings(settings: Settings) -> list[dict[str, Any]]:
     """Collect only configured threshold alerts and explicitly monitored services."""
     findings: list[dict[str, Any]] = []
