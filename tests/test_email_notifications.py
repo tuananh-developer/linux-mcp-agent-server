@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -139,10 +138,14 @@ def test_new_incident_sends_one_alert_and_one_ai_follow_up(
 
     process_email_notifications_once(settings, store, smtp_settings, now=100)
     assert len(sent) == 1
-    first_text = sent[0].get_body(preferencelist=("plain",)).get_content()
+    first_plain = sent[0].get_body(preferencelist=("plain",))
+    first_html_part = sent[0].get_body(preferencelist=("html",))
+    assert first_plain is not None
+    assert first_html_part is not None
+    first_text = first_plain.get_content()
     assert "AI automatic analysis" in first_text
     assert "Analysis is pending" in first_text
-    first_html = sent[0].get_body(preferencelist=("html",)).get_content()
+    first_html = first_html_part.get_content()
     assert "<script>" not in first_html
     assert "&lt;script&gt;" in first_html
 
@@ -161,7 +164,9 @@ def test_new_incident_sends_one_alert_and_one_ai_follow_up(
     })
     process_email_notifications_once(settings, store, smtp_settings, now=120)
     assert len(sent) == 2
-    update_text = sent[1].get_body(preferencelist=("plain",)).get_content()
+    update_plain = sent[1].get_body(preferencelist=("plain",))
+    assert update_plain is not None
+    update_text = update_plain.get_content()
     assert "AI automatic analysis" in update_text
     assert "ask an administrator to start it" in update_text
 
