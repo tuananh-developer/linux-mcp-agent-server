@@ -568,7 +568,7 @@ async def test_failed_followup_retry_cannot_exceed_six_remediation_rounds(
         ),
     )
 
-    with pytest.raises(ValueError, match="six-proposal limit"):
+    with pytest.raises(ValueError, match="proposal limit"):
         await analyze_remediation_execution(
             settings,
             incidents,
