@@ -15,7 +15,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from linux_mcp_agent.agent import SYSTEM_PROMPT, AgentError, clean_messages
+from linux_mcp_agent.agent_shared import SYSTEM_PROMPT, AgentError, clean_messages
 
 
 class _NoRedirect(HTTPRedirectHandler):
