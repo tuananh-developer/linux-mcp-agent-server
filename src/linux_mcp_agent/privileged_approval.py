@@ -64,8 +64,10 @@ def _read_service_environment() -> dict[str, str]:
         if len(parts) != 1:
             raise RemediationError("The MCP service environment contains an invalid authorization setting")
         values[key] = parts[0]
-    if wanted - values.keys() or not all(values.values()):
+    required = wanted - {_APPROVER_SUBJECTS_KEY}
+    if required - values.keys() or not all(values.get(key, "") for key in required):
         raise RemediationError("The MCP service environment lacks Keycloak approval settings")
+    values.setdefault(_APPROVER_SUBJECTS_KEY, "")
     return values
 
 
