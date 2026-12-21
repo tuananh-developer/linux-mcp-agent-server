@@ -11,9 +11,11 @@ import hashlib
 import json
 import os
 import secrets
+import selectors
 import signal
 import stat
 import subprocess
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -146,8 +148,8 @@ def load_shell_request(
 
 
 def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[str, Any]:
-    """Run the exact reviewed script in its own process group with bounded output."""
-    if not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
+    """Run the exact reviewed script with bounded output and process-group timeout."""
+    if not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\\x00" in script or not _valid_script(script):
         raise RemediationError("The approved shell script is invalid")
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= _MAX_TIMEOUT:
         raise RemediationError("The shell execution timeout is invalid")
@@ -156,25 +158,75 @@ def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[s
         process = subprocess.Popen(
             ["/bin/bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script],
             cwd="/", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
+            stderr=subprocess.PIPE, text=False, start_new_session=True,
         )
-        try:
-            stdout, stderr = process.communicate(timeout=timeout_seconds)
-        except subprocess.TimeoutExpired:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            stdout, stderr = process.communicate()
-            return {
-                "status": "timed_out", "exitCode": None,
-                "stdout": stdout[-_MAX_OUTPUT:], "stderr": stderr[-_MAX_OUTPUT:],
-            }
     except OSError:
         return {"status": "execution_failed", "exitCode": None, "stdout": "", "stderr": "Could not start /bin/bash"}
+
+    selector = selectors.DefaultSelector()
+    captured = {"stdout": bytearray(), "stderr": bytearray()}
+    streams = (("stdout", process.stdout), ("stderr", process.stderr))
+    for name, stream in streams:
+        if stream is not None:
+            os.set_blocking(stream.fileno(), False)
+            selector.register(stream, selectors.EVENT_READ, data=name)
+
+    deadline = time.monotonic() + timeout_seconds
+    timed_out = False
+    drain_deadline: float | None = None
+    try:
+        while selector.get_map():
+            now = time.monotonic()
+            if not timed_out and now >= deadline:
+                timed_out = True
+                drain_deadline = now + 1.5
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if timed_out and drain_deadline is not None and now >= drain_deadline:
+                for key in list(selector.get_map().values()):
+                    selector.unregister(key.fileobj)
+                    key.fileobj.close()
+                break
+
+            for key, _ in selector.select(timeout=0.05):
+                stream = key.fileobj
+                try:
+                    chunk = os.read(stream.fileno(), 4096)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    selector.unregister(stream)
+                    stream.close()
+                    continue
+                output = captured[key.data]
+                remaining = _MAX_OUTPUT - len(output)
+                if remaining > 0:
+                    output.extend(chunk[:remaining])
+    finally:
+        selector.close()
+        for _name, stream in streams:
+            if stream is not None and not stream.closed:
+                stream.close()
+
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.kill()
+        process.wait()
+
+    stdout = bytes(captured["stdout"]).decode("utf-8", "replace")
+    stderr = bytes(captured["stderr"]).decode("utf-8", "replace")
+    if timed_out:
+        return {"status": "timed_out", "exitCode": None, "stdout": stdout, "stderr": stderr}
     return {
         "status": "completed" if process.returncode == 0 else "failed",
         "exitCode": process.returncode,
-        "stdout": stdout[-_MAX_OUTPUT:],
-        "stderr": stderr[-_MAX_OUTPUT:],
+        "stdout": stdout,
+        "stderr": stderr,
     }
