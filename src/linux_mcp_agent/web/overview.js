@@ -68,7 +68,9 @@ const rememberedAction=state.incidentActionState.get(actionKey);
 const proposalAlreadyExecuted=typeof ai.lastExecutedScript==='string'&&ai.lastExecutedScript===ai.proposedScript;
 if(proposalAlreadyExecuted){requestButton.disabled=true;requestButton.textContent='Command đã chạy · không chạy lại';requestStatus.textContent=ai.followupStatus==='failed'?'AI chưa tạo được phương án tiếp theo: '+String(ai.followupError||'Lỗi không xác định')+'. Command cũ đã bị khóa để tránh chạy lại.':ai.followupStatus==='running'?'AI đang phân tích kết quả thực thi.':'Command này đã được thực thi.';}
 const executionOutput=document.createElement('pre');executionOutput.className='incident-execution-output';executionOutput.hidden=true;
-const retryButton=document.createElement('button');retryButton.type='button';retryButton.className='button secondary incident-retry-button';retryButton.textContent='Yêu cầu AI phân tích lại';retryButton.hidden=!(proposalAlreadyExecuted&&ai.followupStatus==='failed');
+const retryButton=document.createElement('button');retryButton.type='button';retryButton.className='button secondary incident-retry-button';retryButton.textContent='Yêu cầu AI phân tích lại';const remediationLimitReached=Number(ai.remediationIteration||0)>=6;
+retryButton.hidden=!(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&!remediationLimitReached);
+if(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&remediationLimitReached){requestStatus.textContent='Đã dùng hết 6 vòng xử lý tự động. Cần operator kiểm tra thủ công; command cũ vẫn bị khóa.';}
 let retryRequestId=typeof ai.lastExecutionRequestId==='string'?ai.lastExecutionRequestId:'';
 retryButton.addEventListener('click',async()=>{
 if(retryButton.disabled||!retryRequestId)return;
