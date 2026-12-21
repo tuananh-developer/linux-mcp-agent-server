@@ -448,6 +448,7 @@ def cleanup_rotated_logs(
         expected_owner_uid=expected_owner_uid,
     )
     deleted_names: list[str] = []
+    failed_names: list[str] = []
     deleted_bytes = 0
     try:
         candidates = _find_rotated_logs(
@@ -462,11 +463,18 @@ def cleanup_rotated_logs(
         for name, size in candidates:
             try:
                 os.unlink(name, dir_fd=descriptor)
-            except OSError as exc:
-                raise RemediationError("A rotated log changed or could not be removed; inspect the directory") from exc
+            except FileNotFoundError:
+                # A log rotator may have moved or removed a candidate after preview.
+                continue
+            except OSError:
+                failed_names.append(name)
+                continue
             deleted_names.append(name)
             deleted_bytes += size
-        os.fsync(descriptor)
+        try:
+            os.fsync(descriptor)
+        except OSError:
+            failed_names.append("<directory-fsync>")
     finally:
         os.close(descriptor)
     return {
@@ -474,6 +482,8 @@ def cleanup_rotated_logs(
         "olderThanDays": age_days,
         "deletedFiles": len(deleted_names),
         "deletedBytes": deleted_bytes,
+        "failedFiles": len(failed_names),
         "sampleDeletedNames": deleted_names[:10],
-        "status": "cleanup_completed",
+        "sampleFailures": failed_names[:10],
+        "status": "cleanup_partial" if failed_names else "cleanup_completed",
     }
