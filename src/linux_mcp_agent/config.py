@@ -63,6 +63,10 @@ class Settings:
     remediation_policy_file: Path
     remediation_requests_dir: Path
     allowed_restart_units: tuple[str, ...]
+    allowed_start_units: tuple[str, ...]
+    allowed_log_cleanup_dirs: tuple[str, ...]
+    log_cleanup_min_age_days: int
+    max_log_cleanup_files: int
     remediation_request_ttl_seconds: int
     monitor_enabled: bool
     monitor_interval_seconds: int
@@ -222,6 +226,10 @@ class Settings:
             raise ConfigurationError(
                 "Every restart-allowlisted unit must also appear in ALLOWED_SYSTEMD_UNITS"
             )
+        if not set(remediation_policy.allowed_start_units).issubset(allowed_systemd_units):
+            raise ConfigurationError(
+                "Every start-allowlisted unit must also appear in ALLOWED_SYSTEMD_UNITS"
+            )
 
         settings = cls(
             app_env=app_env,
@@ -247,6 +255,10 @@ class Settings:
             remediation_policy_file=remediation_policy_file,
             remediation_requests_dir=remediation_requests_dir,
             allowed_restart_units=remediation_policy.allowed_restart_units,
+            allowed_start_units=remediation_policy.allowed_start_units,
+            allowed_log_cleanup_dirs=remediation_policy.allowed_log_cleanup_dirs,
+            log_cleanup_min_age_days=remediation_policy.log_cleanup_min_age_days,
+            max_log_cleanup_files=remediation_policy.max_log_cleanup_files,
             remediation_request_ttl_seconds=remediation_policy.request_ttl_seconds,
             monitor_enabled=monitor_enabled_raw == "true",
             monitor_interval_seconds=monitor_interval,
