@@ -11,7 +11,7 @@ import json
 import logging
 import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
 from linux_mcp_agent.config import Settings
@@ -110,10 +110,11 @@ async def analyze_one_pending_incident(
     now = int(time.time())
     selected: dict[str, Any] | None = None
     for incident in listing["incidents"]:
-        analysis = incident.get("autoAnalysis")
-        if not isinstance(analysis, dict):
+        analysis_value = incident.get("autoAnalysis")
+        if not isinstance(analysis_value, dict):
             selected = incident
             break
+        analysis = cast(dict[str, Any], analysis_value)
         if analysis.get("status") == "complete":
             continue
         attempts = analysis.get("attempts", 0)
@@ -132,7 +133,11 @@ async def analyze_one_pending_incident(
     if not isinstance(incident_id, str):
         return False
     previous = selected.get("autoAnalysis")
-    previous_attempts = previous.get("attempts", 0) if isinstance(previous, dict) else 0
+    previous_attempts = (
+        cast(dict[str, Any], previous).get("attempts", 0)
+        if isinstance(previous, dict)
+        else 0
+    )
     if type(previous_attempts) is not int or previous_attempts < 0:
         previous_attempts = 0
     attempts = min(previous_attempts + 1, 3)
