@@ -97,7 +97,7 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         tools = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {},
         }))
-        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "get_active_incidents", "plan_incident_remediation"}
+        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "request_shell_remediation", "get_active_incidents", "plan_incident_remediation"}
         metrics = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "get_system_metrics", "arguments": {}},
@@ -120,12 +120,18 @@ async def test_dashboard_shell_does_not_bypass_mcp_auth(monkeypatch: pytest.Monk
     monkeypatch.setenv("MCP_INTROSPECTION_CLIENT_SECRET", "not-a-real-secret")
     monkeypatch.setenv("MCP_PORT", "3002")
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "127.0.0.1:3002")
+    monkeypatch.setenv("MCP_PUBLIC_URL", "https://mcp.home.arpa/mcp")
+    monkeypatch.setenv("MCP_RESOURCE_URI", "https://mcp.home.arpa/mcp")
+    monkeypatch.setenv("MCP_REQUIRED_AUDIENCE", "https://mcp.home.arpa/mcp")
+    monkeypatch.setenv("KEYCLOAK_ISSUER_URL", "https://auth.home.arpa/realms/linux-agent")
+    monkeypatch.setenv("MCP_REMEDIATION_APPROVER_SUBJECTS", "trusted-test-subject")
 
     async def verify(_self: object, token: str) -> AccessToken | None:
         if token != "valid-test-token":
             return None
         return AccessToken(token=token, client_id="test", scopes=["mcp.read"],
-                           resource="https://mcp.home.arpa/mcp", expires_at=9_999_999_999)
+                           resource="https://mcp.home.arpa/mcp", expires_at=9_999_999_999,
+                           subject="trusted-test-subject")
 
     monkeypatch.setattr("linux_mcp_agent.auth.KeycloakIntrospectionVerifier.verify_token", verify)
     app = build_asgi_app(Settings.from_env())
@@ -155,3 +161,47 @@ async def test_dashboard_shell_does_not_bypass_mcp_auth(monkeypatch: pytest.Monk
         }))
         assert denied["isError"] is True
         assert "INSUFFICIENT_SCOPE" in denied["content"][0]["text"]
+
+        approval_payload = {
+            "request_id": "a" * 32,
+            "script_sha256": "b" * 64,
+        }
+        approval_url = "/dashboard/api/remediation/approve"
+        assert (await client.post(
+            approval_url,
+            headers={"Origin": "https://attacker.invalid", "Authorization": "Bearer valid-test-token"},
+            json=approval_payload,
+        )).status_code == 403
+        assert (await client.post(
+            approval_url,
+            headers={"Origin": "https://mcp.home.arpa", "Authorization": "Bearer invalid"},
+            json=approval_payload,
+        )).status_code == 401
+
+        observed: dict[str, Any] = {}
+        def fake_run(command: list[str], **kwargs: Any) -> Any:
+            observed["command"] = command
+            observed["input"] = kwargs.get("input")
+            return type("Result", (), {
+                "returncode": 0,
+                "stdout": json.dumps({
+                    "requestId": approval_payload["request_id"],
+                    "scriptSha256": approval_payload["script_sha256"],
+                    "status": "completed",
+                    "exitCode": 0,
+                    "stdout": "approved",
+                    "stderr": "",
+                }),
+                "stderr": "",
+            })()
+
+        monkeypatch.setattr("linux_mcp_agent.server.subprocess.run", fake_run)
+        approved = await client.post(
+            approval_url,
+            headers={"Origin": "https://mcp.home.arpa", "Authorization": "Bearer valid-test-token"},
+            json=approval_payload,
+        )
+        assert approved.status_code == 200
+        assert approved.json()["status"] == "completed"
+        assert observed["input"] == "valid-test-token"
+        assert observed["command"][-3:] == ["approve-shell", approval_payload["request_id"], approval_payload["script_sha256"]]
