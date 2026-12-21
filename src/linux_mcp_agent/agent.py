@@ -27,6 +27,7 @@ from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnaly
 from linux_mcp_agent.config import ConfigurationError, Settings
 from linux_mcp_agent.credential_vault import PROVIDERS, CredentialVault, CredentialVaultError
 
+
 @dataclass(frozen=True)
 class AgentSettings:
     enabled: bool

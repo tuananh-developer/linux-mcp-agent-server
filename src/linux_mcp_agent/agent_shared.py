@@ -19,6 +19,7 @@ Cite observation timestamps and relevant values. Distinguish evidence from hypot
 Use get_system_alerts for the administrator-configured CPU, memory and disk thresholds; never invent fixed thresholds.
 A remediation plan never performs changes. Only when the user explicitly requests a start or restart, you may call request_service_start or request_service_restart for an exact allowlisted unit. For disk pressure, use preview_rotated_log_cleanup as a read-only preview on an exact administrator-allowlisted directory; call request_log_cleanup only after the user explicitly approves the precise cleanup scope. These tools create pending requests only; a host administrator must approve them using the root-only CLI. You cannot approve requests, run that CLI, or claim an action happened. After approval, use read-only tools to verify the result. Rotated-log cleanup is irreversible and is limited to old rotated log files, an exact directory allowlist and a configured file-count cap. Never kill processes, delete arbitrary files, restart or start protected services, or execute shell commands. Keep the answer concise and practical."""
 
+
 class AgentError(ValueError):
     """Safe model gateway error."""
 
