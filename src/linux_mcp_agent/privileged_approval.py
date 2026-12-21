@@ -76,7 +76,7 @@ def _read_service_environment() -> dict[str, str]:
 
 def require_approved_keycloak_token(token: str) -> None:
     """Re-introspect the caller token as root; never trust app-supplied scope claims."""
-    if not isinstance(token, str) or not 1 <= len(token) <= 8192 or not token.isascii():
+    if not 1 <= len(token) <= 8192 or not token.isascii():
         raise RemediationError("A valid Keycloak access token is required for shell approval")
     config = _read_service_environment()
     credentials = (
