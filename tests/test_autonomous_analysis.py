@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,10 +9,10 @@ import pytest
 
 from linux_mcp_agent.autonomous_analysis import analyze_one_pending_incident
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
+from linux_mcp_agent.config import Settings
 from linux_mcp_agent.credential_vault import CredentialVault
 from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.provider_gateway import ProviderGateway
-from linux_mcp_agent.config import Settings
 
 
 def test_automatic_analysis_config_is_private_and_contains_no_api_key(tmp_path: Path) -> None:
