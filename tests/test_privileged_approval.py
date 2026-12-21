@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+import json
+import time
+from typing import Any
+
+import pytest
+
+from linux_mcp_agent import privileged_approval
+
+
+class FakeResponse:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+
+    def __enter__(self) -> FakeResponse:
+        return self
+
+    def __exit__(self, *_args: object) -> None:
+        return None
+
+    def read(self, _limit: int) -> bytes:
+        return json.dumps(self.payload).encode("utf-8")
+
+
+class FakeOpener:
+    def __init__(self, payload: dict[str, Any]) -> None:
+        self.payload = payload
+        self.request_url = ""
+        self.timeout = 0.0
+
+    def open(self, request: Any, timeout: float) -> FakeResponse:
+        self.request_url = request.full_url
+        self.timeout = timeout
+        return FakeResponse(self.payload)
+
+
+def approval_config() -> dict[str, str]:
+    return {
+        "KEYCLOAK_ISSUER_URL": "https://auth.example/realms/linux-agent",
+        "MCP_INTROSPECTION_URL": "http://127.0.0.1:8080/realms/linux-agent/protocol/openid-connect/token/introspect",
+        "MCP_INTROSPECTION_CLIENT_ID": "resource-server",
+        "MCP_INTROSPECTION_CLIENT_SECRET": "test-secret",
+        "MCP_REQUIRED_AUDIENCE": "https://mcp.example/mcp",
+        "MCP_REQUIRED_SCOPE": "mcp.read",
+        "MCP_REMEDIATION_APPROVER_SUBJECTS": "trusted-user,second-user",
+    }
+
+
+def approval_payload(subject: str = "trusted-user") -> dict[str, Any]:
+    return {
+        "active": True,
+        "iss": "https://auth.example/realms/linux-agent",
+        "exp": time.time() + 300,
+        "aud": ["https://mcp.example/mcp"],
+        "scope": "mcp.read",
+        "client_id": "linux-observatory-browser",
+        "sub": subject,
+    }
+
+
+def test_root_approval_reintrospects_and_accepts_allowlisted_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opener = FakeOpener(approval_payload())
+    monkeypatch.setattr(privileged_approval, "_read_service_environment", approval_config)
+    monkeypatch.setattr(privileged_approval, "build_opener", lambda *_args, **_kwargs: opener)
+
+    privileged_approval.require_approved_keycloak_token("opaque-access-token")
+
+    assert opener.request_url == approval_config()["MCP_INTROSPECTION_URL"]
+    assert opener.timeout == 3.0
+
+
+def test_root_approval_rejects_a_valid_but_non_allowlisted_subject(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opener = FakeOpener(approval_payload(subject="ordinary-user"))
+    monkeypatch.setattr(privileged_approval, "_read_service_environment", approval_config)
+    monkeypatch.setattr(privileged_approval, "build_opener", lambda *_args, **_kwargs: opener)
+
+    with pytest.raises(privileged_approval.RemediationError, match="not on MCP_REMEDIATION_APPROVER_SUBJECTS"):
+        privileged_approval.require_approved_keycloak_token("opaque-access-token")
+
+
+def test_root_approval_rejects_inactive_or_wrong_audience_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    payload = approval_payload()
+    payload["active"] = False
+    opener = FakeOpener(payload)
+    monkeypatch.setattr(privileged_approval, "_read_service_environment", approval_config)
+    monkeypatch.setattr(privileged_approval, "build_opener", lambda *_args, **_kwargs: opener)
+
+    with pytest.raises(privileged_approval.RemediationError, match="not on MCP_REMEDIATION_APPROVER_SUBJECTS"):
+        privileged_approval.require_approved_keycloak_token("opaque-access-token")
