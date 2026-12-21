@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-only approval CLI for bounded Linux MCP recovery proposals."""
+"""Root-only approval CLI for human-approved Linux MCP recovery proposals."""
 
 from __future__ import annotations
 
@@ -24,7 +24,6 @@ from linux_mcp_agent.remediation import (
     load_service_restart_request,
     restart_service_and_verify,
 )
-from linux_mcp_agent.shell_remediation import execute_approved_shell, load_shell_request
 from linux_mcp_agent.remediation_actions import (
     cleanup_rotated_logs,
     load_log_cleanup_request,
@@ -32,6 +31,7 @@ from linux_mcp_agent.remediation_actions import (
     preview_rotated_log_cleanup,
     start_service_and_verify,
 )
+from linux_mcp_agent.shell_remediation import execute_approved_shell, load_shell_request
 
 POLICY_FILE = Path("/etc/linux-mcp-agent/remediation-policy.json")
 REQUESTS_DIR = Path("/var/lib/linux-mcp-agent/remediation/requests")
