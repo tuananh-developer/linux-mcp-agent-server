@@ -59,6 +59,10 @@ fi
 
 install -o root -g root -m 0644 "$INSTALL_DIR/deploy/systemd/linux-mcp-agent.service" \
   /etc/systemd/system/linux-mcp-agent.service
+install -o root -g root -m 0440 "$INSTALL_DIR/deploy/sudoers/linux-mcp-agent-remediation" \
+  /etc/sudoers.d/linux-mcp-agent-remediation
+visudo -cf /etc/sudoers.d/linux-mcp-agent-remediation
+command -v systemd-run >/dev/null 2>&1 || die "systemd-run is required for host-level approved remediation."
 systemctl daemon-reload
 
 docker compose --env-file "$COMPOSE_ENV" -f "$COMPOSE_FILE" config --quiet
