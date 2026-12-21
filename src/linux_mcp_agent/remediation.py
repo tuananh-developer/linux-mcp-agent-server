@@ -36,6 +36,10 @@ class RemediationError(ValueError):
 class RemediationPolicy:
     allowed_restart_units: tuple[str, ...]
     request_ttl_seconds: int = 300
+    allowed_start_units: tuple[str, ...] = ()
+    allowed_log_cleanup_dirs: tuple[str, ...] = ()
+    log_cleanup_min_age_days: int = 30
+    max_log_cleanup_files: int = 100
 
 
 def _safe_text(value: str) -> bool:
@@ -89,29 +93,83 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
     if not isinstance(payload, dict):
         raise RemediationError("The remediation policy has an unexpected structure")
     policy_payload = cast(dict[str, object], payload)
-    if set(policy_payload) != {"version", "allowed_restart_units", "request_ttl_seconds"}:
+    required_keys = {"version", "allowed_restart_units", "request_ttl_seconds"}
+    optional_keys = {
+        "allowed_start_units",
+        "allowed_log_cleanup_dirs",
+        "log_cleanup_min_age_days",
+        "max_log_cleanup_files",
+    }
+    if not required_keys.issubset(policy_payload) or not set(policy_payload).issubset(
+        required_keys | optional_keys
+    ):
         raise RemediationError("The remediation policy has an unexpected structure")
+
     version = policy_payload.get("version")
     raw_units = policy_payload.get("allowed_restart_units")
+    raw_start_units = policy_payload.get("allowed_start_units", [])
+    raw_cleanup_dirs = policy_payload.get("allowed_log_cleanup_dirs", [])
     ttl = policy_payload.get("request_ttl_seconds")
+    minimum_age = policy_payload.get("log_cleanup_min_age_days", 30)
+    maximum_files = policy_payload.get("max_log_cleanup_files", 100)
     if isinstance(version, bool) or version != 1:
         raise RemediationError("Unsupported remediation policy version")
-    if not isinstance(raw_units, list):
-        raise RemediationError("allowed_restart_units must be a unique list of at most 20 services")
-    raw_unit_values = cast(list[object], raw_units)
-    if len(raw_unit_values) > 20:
-        raise RemediationError("allowed_restart_units must be a unique list of at most 20 services")
-    units: list[str] = []
-    for raw_unit in raw_unit_values:
-        if not isinstance(raw_unit, str):
-            raise RemediationError("allowed_restart_units must contain only service names")
-        _validate_unit(raw_unit)
-        units.append(raw_unit)
-    if len(set(units)) != len(units):
-        raise RemediationError("allowed_restart_units must not contain duplicates")
+
+    def validate_units(value: object, name: str) -> tuple[str, ...]:
+        if not isinstance(value, list) or len(value) > 20:
+            raise RemediationError(f"{name} must be a unique list of at most 20 services")
+        validated: list[str] = []
+        for item in cast(list[object], value):
+            if not isinstance(item, str):
+                raise RemediationError(f"{name} must contain only service names")
+            _validate_unit(item)
+            validated.append(item)
+        if len(set(validated)) != len(validated):
+            raise RemediationError(f"{name} must not contain duplicates")
+        return tuple(validated)
+
+    restart_units = validate_units(raw_units, "allowed_restart_units")
+    start_units = validate_units(raw_start_units, "allowed_start_units")
+
+    if not isinstance(raw_cleanup_dirs, list) or len(raw_cleanup_dirs) > 10:
+        raise RemediationError("allowed_log_cleanup_dirs must be a list of at most 10 exact directories")
+    cleanup_dirs: list[str] = []
+    for raw_directory in cast(list[object], raw_cleanup_dirs):
+        if not isinstance(raw_directory, str) or not Path(raw_directory).is_absolute():
+            raise RemediationError("allowed_log_cleanup_dirs must contain absolute directory paths")
+        directory_path = Path(raw_directory)
+        if (
+            raw_directory == "/"
+            or ".." in directory_path.parts
+            or os.path.normpath(raw_directory) != raw_directory
+        ):
+            raise RemediationError("allowed_log_cleanup_dirs must contain normalized, non-root paths")
+        if raw_directory in cleanup_dirs:
+            raise RemediationError("allowed_log_cleanup_dirs must not contain duplicates")
+        cleanup_dirs.append(raw_directory)
+
     if isinstance(ttl, bool) or not isinstance(ttl, int) or not 60 <= ttl <= 1800:
         raise RemediationError("request_ttl_seconds must be an integer between 60 and 1800")
-    return RemediationPolicy(tuple(units), ttl)
+    if (
+        isinstance(minimum_age, bool)
+        or not isinstance(minimum_age, int)
+        or not 7 <= minimum_age <= 3650
+    ):
+        raise RemediationError("log_cleanup_min_age_days must be between 7 and 3650")
+    if (
+        isinstance(maximum_files, bool)
+        or not isinstance(maximum_files, int)
+        or not 1 <= maximum_files <= 500
+    ):
+        raise RemediationError("max_log_cleanup_files must be between 1 and 500")
+    return RemediationPolicy(
+        restart_units,
+        ttl,
+        start_units,
+        tuple(cleanup_dirs),
+        minimum_age,
+        maximum_files,
+    )
 
 
 def _ensure_private_request_directory(path: Path) -> None:
