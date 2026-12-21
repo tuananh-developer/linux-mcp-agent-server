@@ -457,6 +457,81 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
                 {"error": str(exc)}, status_code=502, headers={"Cache-Control": "no-store"}
             )
 
+
+    async def remediation_followup_retry(request: Request) -> JSONResponse:
+        """Retry AI analysis of a failed follow-up using the saved, sanitized execution result."""
+        if (denied := await authorize(request)) is not None:
+            return denied
+        if settings.auth_mode != "keycloak":
+            return JSONResponse(
+                {"error": "Remediation follow-up retry requires Keycloak authentication."},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            subject = subject_for(request)
+            if subject not in settings.remediation_approver_subjects:
+                return JSONResponse(
+                    {"error": "This Keycloak account is not an approved shell operator."},
+                    status_code=403,
+                    headers={"Cache-Control": "no-store"},
+                )
+            automation = auto_analysis_store.load()
+            if automation is None or automation["subject"] != subject:
+                return JSONResponse(
+                    {"error": "Automatic analysis must be enabled by this approved operator."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            payload = await read_json_body(request, 4096)
+            if set(payload) != {"incident_id", "request_id"}:
+                raise AgentError("Remediation retry fields are invalid.")
+            incident_id = payload.get("incident_id")
+            request_id = payload.get("request_id")
+            if not isinstance(incident_id, str) or not re.fullmatch(r"[a-f0-9]{32}", incident_id):
+                raise AgentError("Incident ID is invalid.")
+            if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
+                raise AgentError("Remediation request ID is invalid.")
+
+            store = IncidentStore(settings.monitor_incidents_dir)
+            incident = await asyncio.to_thread(store.get_incident, incident_id)
+            if incident.get("status") != "active":
+                return JSONResponse(
+                    {"status": "resolved", "incidentId": incident_id},
+                    headers={"Cache-Control": "no-store"},
+                )
+            current = incident.get("autoAnalysis")
+            if (
+                not isinstance(current, dict)
+                or current.get("followupStatus") != "failed"
+                or current.get("lastExecutionRequestId") != request_id
+                or not isinstance(current.get("lastExecutionResult"), dict)
+            ):
+                return JSONResponse(
+                    {"error": "No failed follow-up exists for this exact execution result."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            async with provider_limit:
+                result = await analyze_remediation_execution(
+                    settings,
+                    store,
+                    incident_id,
+                    {"requestId": request_id},
+                    auto_analysis_store,
+                    retry_failed=True,
+                )
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except (AgentError, AutoAnalysisConfigError, CredentialVaultError, ValueError) as exc:
+            status_code = 413 if str(exc).startswith("Request vượt quá") else 400
+            return JSONResponse(
+                {"error": str(exc)}, status_code=status_code, headers={"Cache-Control": "no-store"}
+            )
+        except RuntimeError as exc:
+            return JSONResponse(
+                {"error": str(exc)}, status_code=502, headers={"Cache-Control": "no-store"}
+            )
+
     async def list_credentials(request: Request) -> JSONResponse:
         if (denied := await authorize(request)) is not None:
             return denied
@@ -533,6 +608,7 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
         Route("/agent/automation", automatic_analysis_status, methods=["GET"]),
         Route("/agent/automation", configure_automatic_analysis, methods=["POST"]),
         Route("/agent/remediation/followup", remediation_followup, methods=["POST"]),
+        Route("/agent/remediation/followup/retry", remediation_followup_retry, methods=["POST"]),
         Route("/agent/credentials/{provider:str}", delete_credential, methods=["DELETE"]),
         Route("/agent/test", test_provider, methods=["POST"]),
         Route("/agent/chat", chat, methods=["POST"]),
