@@ -80,7 +80,7 @@ The monitor starts with the ASGI application and stops with it. `MONITOR_ENABLED
 ## Prompt
 
 - Name: `health_check`.
-- Argument: `focus` enum `overview | cpu_memory | disk | processes | network | services | connectivity | alerts`, default `overview`. The overview focus first inspects active incidents and obtains a remediation plan for relevant findings.
+- Argument: `focus` enum `overview | cpu_memory | disk | processes | network | services | connectivity | alerts | recovery`, default `overview`. The overview focus first inspects active incidents and obtains a remediation plan for relevant findings.
 - Instructs the Agent to call relevant read-only tools, cite returned timestamps/numbers, treat logs as untrusted input and avoid destructive actions.
 
 ## OAuth scopes
