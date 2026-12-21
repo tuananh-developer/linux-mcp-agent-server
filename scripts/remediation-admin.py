@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from linux_mcp_agent.remediation import (
     RemediationError,
     load_remediation_policy,
+    is_valid_request_id,
     load_service_restart_request,
     restart_service_and_verify,
 )
@@ -140,6 +141,8 @@ def audit_record(
 
 
 def load_any_request(request_id: str, policy: Any, service_uid: int) -> dict[str, Any]:
+    if not is_valid_request_id(request_id):
+        raise RemediationError("Invalid remediation request ID")
     if is_processed(request_id):
         raise RemediationError("The remediation request has already been processed")
     loaders: tuple[Callable[[], dict[str, Any]], ...] = (
