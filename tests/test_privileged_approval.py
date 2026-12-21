@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import time
 from typing import Any
@@ -28,10 +29,12 @@ class FakeOpener:
         self.payload = payload
         self.request_url = ""
         self.timeout = 0.0
+        self.last_request_headers: dict[str, str] = {}
 
     def open(self, request: Any, timeout: float) -> FakeResponse:
         self.request_url = request.full_url
         self.timeout = timeout
+        self.last_request_headers = dict(request.header_items())
         return FakeResponse(self.payload)
 
 
@@ -39,7 +42,7 @@ def approval_config() -> dict[str, str]:
     return {
         "KEYCLOAK_ISSUER_URL": "https://auth.example/realms/linux-agent",
         "MCP_INTROSPECTION_URL": "http://127.0.0.1:8080/realms/linux-agent/protocol/openid-connect/token/introspect",
-        "MCP_INTROSPECTION_CLIENT_ID": "resource-server",
+        "MCP_INTROSPECTION_CLIENT_ID": "https://mcp.home.arpa/mcp",
         "MCP_INTROSPECTION_CLIENT_SECRET": "test-secret",
         "MCP_REQUIRED_AUDIENCE": "https://mcp.example/mcp",
         "MCP_REQUIRED_SCOPE": "mcp.read",
@@ -70,6 +73,12 @@ def test_root_approval_reintrospects_and_accepts_allowlisted_subject(
 
     assert opener.request_url == approval_config()["MCP_INTROSPECTION_URL"]
     assert opener.timeout == 3.0
+    authorization = opener.last_request_headers["Authorization"]
+    scheme, encoded = authorization.split(" ", 1)
+    assert scheme == "Basic"
+    assert base64.b64decode(encoded).decode("ascii") == (
+        "https%3A%2F%2Fmcp.home.arpa%2Fmcp:test-secret"
+    )
 
 
 def test_root_approval_rejects_a_valid_but_non_allowlisted_subject(
