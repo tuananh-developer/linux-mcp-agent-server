@@ -48,17 +48,25 @@ def test_shell_request_rejects_modified_script(tmp_path: Path) -> None:
 def test_shell_executor_runs_only_when_called_and_bounds_output(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[tuple[list[str], dict[str, Any]]] = []
 
-    def fake_run(command: list[str], **kwargs: Any) -> Any:
-        calls.append((command, kwargs))
-        return type("Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""})()
+    class FakeProcess:
+        pid = 1234
+        returncode = 0
 
-    monkeypatch.setattr(shell.subprocess, "run", fake_run)
+        def communicate(self, timeout: int) -> tuple[str, str]:
+            assert timeout == 120
+            return "ok", ""
+
+    def fake_popen(command: list[str], **kwargs: Any) -> FakeProcess:
+        calls.append((command, kwargs))
+        return FakeProcess()
+
+    monkeypatch.setattr(shell.subprocess, "Popen", fake_popen)
     result = shell.execute_approved_shell("echo ok")
     assert result["status"] == "completed"
     assert calls[0][0][:6] == ["/bin/bash", "--noprofile", "--norc", "-euo", "pipefail", "-c"]
-    assert calls[0][1]["shell"] is False
     assert calls[0][1]["cwd"] == "/"
     assert calls[0][1]["env"]["PATH"] == "/usr/sbin:/usr/bin:/sbin:/bin"
+    assert calls[0][1]["start_new_session"] is True
 
 
 def test_shell_proposal_rejects_empty_and_oversized_scripts(tmp_path: Path) -> None:
