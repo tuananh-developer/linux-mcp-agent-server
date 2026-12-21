@@ -126,7 +126,7 @@ def load_shell_request(
     reason, requester = payload.get("reason"), payload.get("requestedBy")
     if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The proposed shell script is invalid")
-    if not isinstance(digest, str) or digest != _script_digest(script):
+    if not isinstance(digest, str) or digest != shell_script_digest(script):
         raise RemediationError("The shell script hash does not match; approval is invalid")
     if not isinstance(reason, str) or not 8 <= len(reason) <= _MAX_REASON or not is_safe_remediation_text(reason):
         raise RemediationError("The shell proposal reason is invalid")
