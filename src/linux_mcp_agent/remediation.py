@@ -116,10 +116,13 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
         raise RemediationError("Unsupported remediation policy version")
 
     def validate_units(value: object, name: str) -> tuple[str, ...]:
-        if not isinstance(value, list) or len(value) > 20:
+        if not isinstance(value, list):
+            raise RemediationError(f"{name} must be a unique list of at most 20 services")
+        raw_items = cast(list[object], value)
+        if len(raw_items) > 20:
             raise RemediationError(f"{name} must be a unique list of at most 20 services")
         validated: list[str] = []
-        for item in cast(list[object], value):
+        for item in raw_items:
             if not isinstance(item, str):
                 raise RemediationError(f"{name} must contain only service names")
             _validate_unit(item)
@@ -131,10 +134,13 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
     restart_units = validate_units(raw_units, "allowed_restart_units")
     start_units = validate_units(raw_start_units, "allowed_start_units")
 
-    if not isinstance(raw_cleanup_dirs, list) or len(raw_cleanup_dirs) > 10:
+    if not isinstance(raw_cleanup_dirs, list):
+        raise RemediationError("allowed_log_cleanup_dirs must be a list of at most 10 exact directories")
+    raw_directory_items = cast(list[object], raw_cleanup_dirs)
+    if len(raw_directory_items) > 10:
         raise RemediationError("allowed_log_cleanup_dirs must be a list of at most 10 exact directories")
     cleanup_dirs: list[str] = []
-    for raw_directory in cast(list[object], raw_cleanup_dirs):
+    for raw_directory in raw_directory_items:
         if not isinstance(raw_directory, str) or not Path(raw_directory).is_absolute():
             raise RemediationError("allowed_log_cleanup_dirs must contain absolute directory paths")
         directory_path = Path(raw_directory)
@@ -190,6 +196,31 @@ def _ensure_private_request_directory(path: Path) -> None:
         or metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) & 0o077
     ):
         raise RemediationError("The remediation request directory must be private to the MCP service account")
+
+
+def ensure_private_request_directory(path: Path) -> None:
+    """Public wrapper for creating or validating the private request directory."""
+    _ensure_private_request_directory(path)
+
+
+def prune_expired_requests(requests_dir: Path, *, now: datetime) -> None:
+    """Public wrapper for pruning only expired, correctly-owned request files."""
+    _prune_expired_requests(requests_dir, now=now)
+
+
+def is_valid_request_id(value: str) -> bool:
+    """Return whether a request identifier has the required opaque hex format."""
+    return _REQUEST_ID_RE.fullmatch(value) is not None
+
+
+def is_safe_remediation_text(value: str) -> bool:
+    """Validate printable text used in recovery proposal metadata."""
+    return _safe_text(value)
+
+
+def validate_systemd_service_unit(value: object) -> str:
+    """Validate a literal non-protected systemd service unit."""
+    return _validate_unit(value)
 
 
 def _prune_expired_requests(requests_dir: Path, *, now: datetime) -> None:
