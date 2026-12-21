@@ -7,8 +7,8 @@ The automatic incident worker may attach one optional fenced `bash`/`sh` block t
 1. The incident card displays the complete proposal. Read the entire script before proceeding.
 2. **Create request** stores the exact script, reason, requester, expiry and SHA-256 under the service-private remediation request directory.
 3. **Duyệt và thực thi bằng quyền root** asks for browser confirmation and calls the `approve_shell_remediation` MCP tool.
-4. The tool requires the `mcp.remediate.approve` scope, then invokes only the root CLI's `approve-shell` subcommand through non-interactive sudo.
-5. The root CLI verifies the request owner, permissions, expiry, one-time state and exact SHA-256 before running the stored script. It records the script hash, exit code and bounded output in the root-owned remediation audit log.
+4. The application checks the signed-in Keycloak subject against `MCP_REMEDIATION_APPROVER_SUBJECTS` and invokes only the root CLI's `approve-shell` subcommand through non-interactive sudo. The root CLI independently introspects the original access token against Keycloak and checks the same subject allowlist; it does not trust the application's scope decision.
+5. The root CLI asks the host systemd manager to launch a short-lived root unit outside the MCP service's filesystem sandbox. That unit re-reads the request, verifies the request owner, permissions, expiry, one-time state and exact SHA-256, then executes the stored script and records its hash, exit code and bounded output in the root-owned remediation audit log.
 
 A script is executed by Bash as root. This is deliberately general-purpose, not a sandbox: an approved script can change system configuration, install packages, restart services, or destroy data. Never approve a script you have not reviewed.
 
@@ -26,14 +26,20 @@ sudo visudo -cf /etc/sudoers.d/linux-mcp-agent-remediation
 The rule grants the `linux-mcp-agent` service account permission only to invoke:
 
 ```text
-/opt/linux-mcp-agent-server/scripts/remediation-admin.py approve-shell REQUEST_ID SHA256
+/opt/linux-mcp-agent-server/.venv/bin/python /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve-shell REQUEST_ID SHA256
 ```
 
-The CLI validates both positional arguments and re-reads the immutable stored proposal. Do not broaden this rule to allow the generic `approve`, `list`, or `reject` commands.
+The CLI independently introspects the bearer token supplied over stdin and verifies that its Keycloak subject is allowlisted. It then asks the host systemd manager to start a one-shot root unit that re-reads and executes the exact stored proposal. Do not broaden this rule to allow generic `approve`, `execute-shell`, `list`, or `reject` commands.
 
 ## Keycloak authorization
 
-Create/grant the `mcp.remediate.approve` scope only to trusted operator/admin identities and ensure it is included in their access tokens. The Dashboard's approval tool rejects tokens without this exact scope. Ordinary `mcp.read` access can view incidents and submit proposals but cannot execute them.
+The approval identity is configured as an explicit subject allowlist rather than a client-wide optional scope. In the Keycloak Admin Console, open **Users**, select the trusted operator account, and copy its immutable **ID** from the Details page. Add that ID to `/etc/linux-mcp-agent/server.env`:
+
+```dotenv
+MCP_REMEDIATION_APPROVER_SUBJECTS=KEYCLOAK_USER_ID
+```
+
+For multiple trusted operators, separate subject IDs with commas. Ordinary `mcp.read` users can view incidents and submit proposals but cannot execute them. Both the MCP app and the root CLI enforce this allowlist; the root CLI also independently introspects the supplied access token with Keycloak. An empty allowlist disables shell execution.
 
 ## Limits
 
