@@ -42,6 +42,7 @@ from linux_mcp_agent.remediation_actions import (
     preview_rotated_log_cleanup,
 )
 from linux_mcp_agent.remediation_planner import build_remediation_plan
+from linux_mcp_agent.shell_remediation import create_shell_request
 from linux_mcp_agent.system import (
     get_disk_usage,
     get_system_metrics,
@@ -202,6 +203,20 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             reason,
             allowed_directories=settings.allowed_log_cleanup_dirs,
             minimum_age_days=settings.log_cleanup_min_age_days,
+            requests_dir=settings.remediation_requests_dir,
+            ttl_seconds=settings.remediation_request_ttl_seconds,
+            requested_by=requested_by if isinstance(requested_by, str) else "unknown",
+        )
+
+    @mcp.tool(name="request_shell_remediation")
+    async def request_shell_remediation_tool(script: str, reason: str) -> dict[str, Any]:
+        """Create a pending proposal containing an exact shell script; never execute it."""
+        token = get_access_token() if settings.auth_mode == "keycloak" else None
+        requested_by = getattr(token, "subject", "local-development")
+        return await asyncio.to_thread(
+            create_shell_request,
+            script,
+            reason,
             requests_dir=settings.remediation_requests_dir,
             ttl_seconds=settings.remediation_request_ttl_seconds,
             requested_by=requested_by if isinstance(requested_by, str) else "unknown",
