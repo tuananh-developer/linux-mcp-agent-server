@@ -99,6 +99,8 @@ class AutoAnalysisConfigStore:
             "model": model,
         }
         if provider == "ollama":
+            if "cloud" in model.lower():
+                raise AutoAnalysisConfigError("Automatic-analysis Ollama models must be local, not cloud models.")
             base_url = value.get("base_url")
             if not isinstance(base_url, str) or len(base_url) > 256:
                 raise AutoAnalysisConfigError("Automatic-analysis Ollama URL is invalid.")
