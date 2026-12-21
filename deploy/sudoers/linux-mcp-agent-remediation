@@ -1,0 +1,2 @@
+# Root approval permission for the exact Dashboard remediation subcommand.
+linux-mcp-agent ALL=(root) NOPASSWD: /usr/bin/python3 /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve-shell *
