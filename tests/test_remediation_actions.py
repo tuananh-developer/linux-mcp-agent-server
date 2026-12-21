@@ -62,7 +62,7 @@ def test_start_executor_uses_fixed_argv_and_verifies_active(
 
     def fake_run(command: list[str], **kwargs: Any) -> Any:
         calls.append((command, kwargs))
-        return type("Result", (), {"returncode": 0, "stdout": "active\\n"})()
+        return type("Result", (), {"returncode": 0, "stdout": "active\n"})()
 
     monkeypatch.setattr(actions.subprocess, "run", fake_run)
     result = actions.start_service_and_verify(
