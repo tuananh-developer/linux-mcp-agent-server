@@ -16,7 +16,7 @@ import stat
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from linux_mcp_agent.remediation import (
     MAX_PENDING_REQUESTS,
@@ -33,7 +33,7 @@ _MAX_OUTPUT = 12_000
 _MAX_TIMEOUT = 180
 
 
-def _script_digest(script: str) -> str:
+def shell_script_digest(script: str) -> str:
     return hashlib.sha256(script.encode("utf-8")).hexdigest()
 
 
@@ -50,14 +50,14 @@ def create_shell_request(
     requested_by: str = "unknown",
 ) -> dict[str, Any]:
     """Persist an exact proposed script. This function never executes it."""
-    if not isinstance(script, str) or not script.strip():
+    if not script.strip():
         raise RemediationError("A non-empty shell script is required")
     encoded = script.encode("utf-8")
     if len(encoded) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The shell script is invalid or exceeds the 12 KB limit")
-    if not isinstance(reason, str) or not 8 <= len(reason.strip()) <= _MAX_REASON or not is_safe_remediation_text(reason):
+    if not 8 <= len(reason.strip()) <= _MAX_REASON or not is_safe_remediation_text(reason):
         raise RemediationError("The remediation reason must contain 8-800 printable characters")
-    if not isinstance(requested_by, str) or len(requested_by) > 255 or not is_safe_remediation_text(requested_by):
+    if len(requested_by) > 255 or not is_safe_remediation_text(requested_by):
         raise RemediationError("The requester identity is invalid")
     if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 1800:
         raise RemediationError("The request lifetime must be between 60 and 1800 seconds")
@@ -67,7 +67,7 @@ def create_shell_request(
     if len(list(requests_dir.glob("*.json"))) >= MAX_PENDING_REQUESTS:
         raise RemediationError("The pending remediation queue is full")
     request_id = secrets.token_hex(16)
-    digest = _script_digest(script)
+    digest = shell_script_digest(script)
     created = now.isoformat(timespec="seconds")
     expires = (now + timedelta(seconds=ttl_seconds)).isoformat(timespec="seconds")
     payload = {
@@ -117,10 +117,13 @@ def load_shell_request(
         if fd >= 0:
             os.close(fd)
     expected = {"version","requestId","action","script","scriptSha256","reason","requestedBy","createdAt","expiresAt"}
-    if not isinstance(value, dict) or set(value) != expected or value.get("version") != 1 or value.get("requestId") != request_id or value.get("action") != "run_shell_script":
+    if not isinstance(value, dict):
         raise RemediationError("The shell proposal structure is invalid")
-    script, digest = value.get("script"), value.get("scriptSha256")
-    reason, requester = value.get("reason"), value.get("requestedBy")
+    payload = cast(dict[str, Any], value)
+    if set(payload) != expected or payload.get("version") != 1 or payload.get("requestId") != request_id or payload.get("action") != "run_shell_script":
+        raise RemediationError("The shell proposal structure is invalid")
+    script, digest = payload.get("script"), payload.get("scriptSha256")
+    reason, requester = payload.get("reason"), payload.get("requestedBy")
     if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The proposed shell script is invalid")
     if not isinstance(digest, str) or digest != _script_digest(script):
@@ -130,18 +133,21 @@ def load_shell_request(
     if not isinstance(requester, str) or len(requester) > 255 or not is_safe_remediation_text(requester):
         raise RemediationError("The shell proposal requester is invalid")
     try:
-        created, expires = datetime.fromisoformat(value["createdAt"]), datetime.fromisoformat(value["expiresAt"])
+        created_raw, expires_raw = payload.get("createdAt"), payload.get("expiresAt")
+        if not isinstance(created_raw, str) or not isinstance(expires_raw, str):
+            raise ValueError("Invalid timestamp type")
+        created, expires = datetime.fromisoformat(created_raw), datetime.fromisoformat(expires_raw)
     except (TypeError, ValueError):
         raise RemediationError("The shell proposal timestamps are invalid") from None
     current = now or datetime.now(UTC)
     if created.tzinfo is None or expires.tzinfo is None or created > current + timedelta(seconds=30) or expires <= created or expires - created > timedelta(seconds=ttl_seconds + 5) or expires <= current:
         raise RemediationError("The shell proposal is expired or has invalid timestamps")
-    return value
+    return payload
 
 
 def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[str, Any]:
     """Run the exact reviewed script in its own process group with bounded output."""
-    if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\\x00" in script or not _valid_script(script):
+    if not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The approved shell script is invalid")
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= _MAX_TIMEOUT:
         raise RemediationError("The shell execution timeout is invalid")
