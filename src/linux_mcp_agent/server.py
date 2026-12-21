@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import subprocess
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
 from typing import Any, Literal
@@ -221,6 +222,48 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             ttl_seconds=settings.remediation_request_ttl_seconds,
             requested_by=requested_by if isinstance(requested_by, str) else "unknown",
         )
+
+    @mcp.tool(name="approve_shell_remediation")
+    async def approve_shell_remediation_tool(
+        request_id: str, script_sha256: str
+    ) -> dict[str, Any]:
+        """Execute one exact pending shell proposal after explicit admin-scope Dashboard approval."""
+        token = get_access_token() if settings.auth_mode == "keycloak" else None
+        scopes = getattr(token, "scopes", ()) if token is not None else ()
+        if "mcp.remediate.approve" not in scopes:
+            raise ToolError("INSUFFICIENT_SCOPE: shell execution requires mcp.remediate.approve")
+        if len(request_id) != 32 or any(ch not in "0123456789abcdef" for ch in request_id):
+            raise ToolError("Invalid shell remediation request ID")
+        if len(script_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in script_sha256):
+            raise ToolError("Invalid shell remediation SHA-256")
+        command = [
+            "/usr/bin/sudo", "-n",
+            "/opt/linux-mcp-agent-server/scripts/remediation-admin.py",
+            "approve-shell", request_id, script_sha256,
+        ]
+        try:
+            completed = await asyncio.to_thread(
+                subprocess.run,
+                command,
+                capture_output=True,
+                check=False,
+                shell=False,
+                text=True,
+                timeout=150,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
+            )
+        except subprocess.TimeoutExpired:
+            raise ToolError("Shell remediation approval timed out; inspect the root remediation audit log.") from None
+        except OSError:
+            raise ToolError("The privileged remediation helper is unavailable or sudoers is not configured.") from None
+        try:
+            payload = json.loads(completed.stdout)
+        except (json.JSONDecodeError, TypeError):
+            detail = completed.stderr.strip()[:500] or "The privileged helper returned no structured result."
+            raise ToolError(detail) from None
+        if not isinstance(payload, dict):
+            raise ToolError("The privileged helper returned an invalid result.")
+        return payload
 
     @mcp.tool(name="get_active_incidents")
     async def get_active_incidents_tool(
