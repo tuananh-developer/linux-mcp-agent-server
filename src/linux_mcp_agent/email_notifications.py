@@ -100,8 +100,10 @@ class SMTPSettings:
             raise EmailConfigurationError("SMTP credentials must not contain line breaks.")
 
         starttls = os.getenv("SMTP_STARTTLS", "true").strip().lower()
-        if starttls not in {"true", "false"}:
-            raise EmailConfigurationError("SMTP_STARTTLS must be true or false.")
+        if starttls != "true":
+            raise EmailConfigurationError(
+                "SMTP_STARTTLS must be true so SMTP credentials are never sent without transport encryption."
+            )
 
         return cls(
             host=required["SMTP_HOST"],
@@ -110,7 +112,7 @@ class SMTPSettings:
             password=required["SMTP_PASSWORD"],
             sender=sender,
             recipients=recipients,
-            starttls=starttls == "true",
+            starttls=True,
             timeout_seconds=timeout,
         )
 
