@@ -61,6 +61,9 @@ def _read_service_environment() -> dict[str, str]:
             parts = shlex.split(raw_value, comments=True, posix=True)
         except ValueError:
             raise RemediationError("The MCP service environment has invalid quoting") from None
+        if key == _APPROVER_SUBJECTS_KEY and not parts:
+            values[key] = ""
+            continue
         if len(parts) != 1:
             raise RemediationError("The MCP service environment contains an invalid authorization setting")
         values[key] = parts[0]
