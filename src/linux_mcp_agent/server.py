@@ -238,6 +238,7 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             raise ToolError("Invalid shell remediation SHA-256")
         command = [
             "/usr/bin/sudo", "-n",
+            "/usr/bin/python3",
             "/opt/linux-mcp-agent-server/scripts/remediation-admin.py",
             "approve-shell", request_id, script_sha256,
         ]
