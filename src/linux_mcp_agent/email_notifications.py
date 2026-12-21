@@ -323,6 +323,15 @@ def _send_email(settings: SMTPSettings, message: EmailMessage) -> None:
             raise RuntimeError(f"SMTP refused {len(refused)} recipient(s).")
 
 
+def _safe_delivery_error(exc: Exception, settings: SMTPSettings) -> str:
+    """Keep SMTP diagnostics useful without ever persisting credentials."""
+    message = f"{type(exc).__name__}: {exc}"
+    for secret in (settings.username, settings.password):
+        if secret:
+            message = message.replace(secret, "[redacted]")
+    return re.sub(r"\s+", " ", message).strip()[:240]
+
+
 def _retry_at(attempts: int, now: int) -> int:
     if attempts >= _MAX_DELIVERY_ATTEMPTS:
         return 0
@@ -406,7 +415,7 @@ def process_email_notifications_once(
             except Exception as exc:
                 state["alertStatus"] = "failed"
                 state["alertRetryAt"] = _retry_at(attempts, timestamp)
-                state["alertLastError"] = f"{type(exc).__name__}: {str(exc)}"[:240]
+                state["alertLastError"] = _safe_delivery_error(exc, smtp_settings)
                 logger.warning(
                     "Incident email alert failed for incident %s: %s",
                     incident_id,
@@ -467,7 +476,7 @@ def process_email_notifications_once(
             except Exception as exc:
                 state["analysisStatus"] = "failed"
                 state["analysisRetryAt"] = _retry_at(attempts, timestamp)
-                state["analysisLastError"] = f"{type(exc).__name__}: {str(exc)}"[:240]
+                state["analysisLastError"] = _safe_delivery_error(exc, smtp_settings)
                 logger.warning(
                     "AI-analysis email update failed for incident %s: %s",
                     incident_id,
