@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+import json
+import stat
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from linux_mcp_agent.autonomous_analysis import analyze_one_pending_incident
+from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
+from linux_mcp_agent.credential_vault import CredentialVault
+from linux_mcp_agent.incident_monitor import IncidentStore
+from linux_mcp_agent.provider_gateway import ProviderGateway
+from linux_mcp_agent.config import Settings
+
+
+def test_automatic_analysis_config_is_private_and_contains_no_api_key(tmp_path: Path) -> None:
+    path = tmp_path / "state" / "auto-analysis.json"
+    store = AutoAnalysisConfigStore(path)
+
+    enabled = store.enable("keycloak-subject", "openrouter", "openrouter/free")
+    assert enabled["enabled"] is True
+    assert store.load() == enabled
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    raw = path.read_text(encoding="utf-8")
+    assert "api_key" not in raw
+    assert "secret" not in raw
+
+    with pytest.raises(AutoAnalysisConfigError, match="another Keycloak account"):
+        store.enable("another-subject", "openrouter", "openrouter/free")
+    with pytest.raises(AutoAnalysisConfigError, match="Only the Keycloak account"):
+        store.disable("another-subject")
+    assert store.disable("keycloak-subject") is True
+    assert store.load() is None
+
+
+@pytest.mark.asyncio
+async def test_background_worker_analyzes_new_incident_without_tools(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    incidents = IncidentStore(tmp_path / "monitor" / "incidents")
+    created = incidents.reconcile([{
+        "fingerprint": "service:demo.service",
+        "severity": "critical",
+        "category": "service_unavailable",
+        "title": "Demo service unavailable",
+        "summary": "The explicitly monitored service is inactive.",
+        "evidence": {
+            "unit": "demo.service",
+            "activeState": "inactive",
+            "observedAt": "2026-12-21T10:00:00Z",
+        },
+    }])
+    incident_id = str(created[0]["incidentId"])
+    automation = AutoAnalysisConfigStore(tmp_path / "monitor" / "auto-analysis.json")
+    automation.enable("subject-a", "openrouter", "openrouter/free")
+
+    class FakeVault:
+        def get(self, subject: str, provider: str) -> dict[str, str]:
+            assert subject == "subject-a"
+            assert provider == "openrouter"
+            return {"api_key": "not-persisted-test-key"}
+
+    monkeypatch.setattr(
+        CredentialVault,
+        "from_environment",
+        classmethod(lambda _cls: cast(Any, FakeVault())),
+    )
+    observed: dict[str, Any] = {}
+
+    async def fake_chat(
+        self: ProviderGateway,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        observed["api_key"] = self.settings.api_key
+        observed["tools"] = tools
+        observed["prompt"] = messages[0]["content"]
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.",
+                "tool_calls": [],
+            }
+        }
+
+    monkeypatch.setattr(ProviderGateway, "chat", fake_chat)
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            allowed_restart_units=(),
+            allowed_start_units=("demo.service",),
+            allowed_log_cleanup_dirs=(),
+            log_cleanup_min_age_days=30,
+        ),
+    )
+
+    assert await analyze_one_pending_incident(settings, incidents, automation) is True
+    record = incidents.get_incident(incident_id)
+    assert record["autoAnalysis"]["status"] == "complete"
+    assert "inactive" in record["autoAnalysis"]["analysis"]
+    assert observed["api_key"] == "not-persisted-test-key"
+    assert observed["tools"] == []
+    assert "demo.service" in observed["prompt"]
+    assert "not-persisted-test-key" not in observed["prompt"]
+    assert "read_allowed_log" not in observed["prompt"]
+
+    assert await analyze_one_pending_incident(settings, incidents, automation) is False
+
+
+@pytest.mark.asyncio
+async def test_failed_background_analysis_is_bounded_and_retried_later(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    incidents = IncidentStore(tmp_path / "monitor" / "incidents")
+    created = incidents.reconcile([{
+        "fingerprint": "threshold:cpu:",
+        "severity": "warning",
+        "category": "cpu_threshold",
+        "title": "CPU above threshold",
+        "summary": "Configured CPU threshold exceeded.",
+        "evidence": {"metric": "cpu", "currentPercent": 95, "thresholdPercent": 85},
+    }])
+    incident_id = str(created[0]["incidentId"])
+    automation = AutoAnalysisConfigStore(tmp_path / "monitor" / "auto-analysis.json")
+    automation.enable("subject-a", "openrouter", "openrouter/free")
+
+    class FakeVault:
+        def get(self, _subject: str, _provider: str) -> dict[str, str]:
+            return {"api_key": "fake-key"}
+
+    monkeypatch.setattr(
+        CredentialVault,
+        "from_environment",
+        classmethod(lambda _cls: cast(Any, FakeVault())),
+    )
+
+    async def invalid_tool_call(
+        _self: ProviderGateway,
+        _messages: list[dict[str, Any]],
+        _tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"function": {"name": "request_service_restart", "arguments": {}}}],
+            }
+        }
+
+    monkeypatch.setattr(ProviderGateway, "chat", invalid_tool_call)
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            allowed_restart_units=(),
+            allowed_start_units=(),
+            allowed_log_cleanup_dirs=(),
+            log_cleanup_min_age_days=30,
+        ),
+    )
+
+    assert await analyze_one_pending_incident(settings, incidents, automation) is True
+    result = incidents.get_incident(incident_id)["autoAnalysis"]
+    assert result["status"] == "failed"
+    assert result["attempts"] == 1
+    assert result["retryAt"] > 0
+    assert await analyze_one_pending_incident(settings, incidents, automation) is False
+
+
+def test_auto_analysis_file_rejects_invalid_model_identifier(tmp_path: Path) -> None:
+    store = AutoAnalysisConfigStore(tmp_path / "state" / "auto-analysis.json")
+    with pytest.raises(AutoAnalysisConfigError, match="model is invalid"):
+        store.enable("subject", "openai", "bad model id")
