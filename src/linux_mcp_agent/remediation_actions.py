@@ -351,6 +351,8 @@ def _open_cleanup_directory(directory: str, *, expected_owner_uid: int) -> int:
     if not path.is_absolute() or ".." in path.parts or os.path.normpath(directory) != directory:
         raise RemediationError("The log cleanup directory path is unsafe")
     try:
+        if path.resolve(strict=True) != path:
+            raise RemediationError("The log cleanup directory must not contain symlinked path components")
         descriptor = os.open(
             path,
             os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0),
