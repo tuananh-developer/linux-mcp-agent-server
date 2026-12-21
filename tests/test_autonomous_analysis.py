@@ -81,7 +81,7 @@ async def test_background_worker_analyzes_new_incident_without_tools(
         return {
             "message": {
                 "role": "assistant",
-                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.\\n\\n\\`\\`\\`bash\\n/usr/bin/systemctl is-active demo.service\\n\\`\\`\\`",
+                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.\n\n```bash\n/usr/bin/systemctl is-active demo.service\n```",
                 "tool_calls": [],
             }
         }
