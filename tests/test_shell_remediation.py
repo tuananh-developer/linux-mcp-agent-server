@@ -50,7 +50,7 @@ def test_shell_executor_runs_exact_command_and_bounds_output() -> None:
     assert result["exitCode"] == 0
     assert result["stdout"] == "approved\\n"
 
-    noisy = shell.execute_approved_shell("python3 -c \\"print('A' * 20000)\\"")
+    noisy = shell.execute_approved_shell('python3 -c \'print("A" * 20000)\'')
     assert noisy["status"] == "completed"
     assert len(noisy["stdout"].encode("utf-8")) <= 12_000
 
