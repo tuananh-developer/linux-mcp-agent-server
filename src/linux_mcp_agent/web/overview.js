@@ -38,7 +38,19 @@ const message=document.createElement('p');message.textContent=incident.summary||
 const meta=document.createElement('small');
 const first=incident.firstSeenAt?new Date(incident.firstSeenAt).toLocaleString('vi-VN'):'không rõ';
 meta.textContent='Phát hiện: '+first+' · Lặp lại: '+Number(incident.occurrences||1)+' lần';
-row.append(head,message,meta);list.append(row);
+row.append(head,message,meta);
+const ai=incident.autoAnalysis;
+if(ai&&ai.status==='complete'&&typeof ai.analysis==='string'){
+const details=document.createElement('details');details.className='incident-ai';
+const summary=document.createElement('summary');summary.textContent='AI tự động phân tích · '+String(ai.provider||'AI')+' / '+String(ai.model||'');
+const analysis=document.createElement('p');analysis.textContent=ai.analysis;
+details.append(summary,analysis);row.append(details);
+}else if(ai&&ai.status==='failed'){
+const note=document.createElement('small');note.className='incident-ai-error';
+note.textContent='AI chưa phân tích được · '+String(ai.error||'đang chờ lần thử lại');
+row.append(note);
+}
+list.append(row);
 }
 if(!incidents.length){const note=document.createElement('p');note.className='empty';note.textContent='CPU, RAM, disk đang nằm dưới ngưỡng cảnh báo và không có service được monitor báo lỗi.';list.append(note);}
 }
