@@ -518,3 +518,68 @@ async def test_malformed_followup_retries_and_can_be_reanalyzed_without_rerun(
     assert saved_after_retry["lastExecutionRequestId"] == "b" * 32
     assert saved_after_retry["lastExecutedScript"] == old_script
 
+@pytest.mark.asyncio
+async def test_failed_followup_retry_cannot_exceed_six_remediation_rounds(
+    tmp_path: Path,
+) -> None:
+    from linux_mcp_agent.autonomous_analysis import analyze_remediation_execution
+
+    incidents = IncidentStore(tmp_path / "monitor" / "incidents")
+    created = incidents.reconcile([{
+        "fingerprint": "service:demo.service",
+        "severity": "critical",
+        "category": "service_unavailable",
+        "title": "Demo service unavailable",
+        "summary": "The explicitly monitored service is inactive.",
+        "evidence": {"unit": "demo.service", "activeState": "inactive"},
+    }])
+    incident_id = str(created[0]["incidentId"])
+    old_script = "systemctl start demo.service"
+    request_id = "c" * 32
+    incidents.update_auto_analysis(incident_id, {
+        "status": "complete",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "analysis": "The service is unavailable.",
+        "analyzedAt": "2026-12-21T10:01:00Z",
+        "attempts": 1,
+        "proposedScript": old_script,
+        "proposalKind": "ai",
+        "remediationIteration": 6,
+        "lastExecutionRequestId": request_id,
+        "lastExecutedScript": old_script,
+        "lastExecutionResult": {
+            "status": "failed",
+            "exitCode": 5,
+            "stdout": "",
+            "stderr": "service still failed",
+        },
+        "followupStatus": "failed",
+    })
+    automation = AutoAnalysisConfigStore(tmp_path / "monitor" / "auto-analysis.json")
+    automation.enable("subject-a", "openrouter", "openrouter/free")
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            allowed_restart_units=(),
+            allowed_start_units=("demo.service",),
+            allowed_log_cleanup_dirs=(),
+            log_cleanup_min_age_days=30,
+        ),
+    )
+
+    with pytest.raises(ValueError, match="six-proposal limit"):
+        await analyze_remediation_execution(
+            settings,
+            incidents,
+            incident_id,
+            {"requestId": request_id},
+            automation,
+            retry_failed=True,
+        )
+
+    saved = incidents.get_incident(incident_id)["autoAnalysis"]
+    assert saved["followupStatus"] == "failed"
+    assert saved["lastExecutedScript"] == old_script
+    assert saved["lastExecutionRequestId"] == request_id
+
