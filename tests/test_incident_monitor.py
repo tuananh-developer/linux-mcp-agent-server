@@ -85,7 +85,9 @@ def test_monitor_settings_validate_interval_and_monitored_allowlist(
     monkeypatch.setenv("ALLOWED_SYSTEMD_UNITS", "demo.service")
     monkeypatch.setenv("MONITORED_SYSTEMD_UNITS", "demo.service")
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
+    monkeypatch.setenv("MCP_REMEDIATION_APPROVER_SUBJECTS", "operator-subject,second-subject")
     settings = Settings.from_env()
+    assert settings.remediation_approver_subjects == ("operator-subject", "second-subject")
     assert settings.monitor_enabled is True
     assert settings.monitor_interval_seconds == 60
     assert settings.monitored_systemd_units == ("demo.service",)
