@@ -109,8 +109,13 @@ def test_smtp_configuration_is_opt_in_and_validated(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("SMTP_PORT", "2525")
     monkeypatch.setenv("SMTP_USERNAME", "sandbox-user")
     monkeypatch.setenv("SMTP_PASSWORD", "sandbox-password")
-    monkeypatch.setenv("SMTP_STARTTLS", "true")
+    monkeypatch.setenv("SMTP_STARTTLS", "false")
     monkeypatch.setenv("ALERT_EMAIL_FROM", "alerts@example.com")
+    monkeypatch.setenv("ALERT_EMAIL_RECIPIENTS", "operator@example.com")
+    with pytest.raises(EmailConfigurationError, match="transport encryption"):
+        SMTPSettings.from_env()
+
+    monkeypatch.setenv("SMTP_STARTTLS", "true")
     monkeypatch.setenv("ALERT_EMAIL_RECIPIENTS", "operator@example.com, admin@example.com")
     config = SMTPSettings.from_env()
     assert config is not None
