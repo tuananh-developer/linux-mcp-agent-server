@@ -52,6 +52,9 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "incident.autoAnalysis" in overview_script.text
         assert "incidentRenderSignature" in overview_script.text
         assert "incidentDetailsOpen" in overview_script.text
+        assert "incidentActionState" in overview_script.text
+        assert "saved?.running" in overview_script.text
+        assert "state.incidentActionState.get(actionKey)?.request" in overview_script.text
         assert "dataset.incidentKey" in overview_script.text
         assert "is-running" in overview_script.text
         assert "/agent/remediation/followup" in overview_script.text

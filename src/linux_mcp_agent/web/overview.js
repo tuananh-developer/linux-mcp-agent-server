@@ -4,7 +4,7 @@ const REFRESH_INTERVAL_MS=5000;
 const HISTORY_LIMIT=60;
 const $=id=>document.getElementById(id);
 const requiredTools=['get_system_metrics','get_disk_usage','list_processes','read_allowed_log','get_network_stats','get_service_status','check_port','get_system_alerts','get_active_incidents'];
-const state={connected:false,connecting:false,busy:false,tools:[],history:[],networkSamples:new Map(),incidentDetailsOpen:new Map(),incidentRenderSignature:null,timer:null};
+const state={connected:false,connecting:false,busy:false,tools:[],history:[],networkSamples:new Map(),incidentDetailsOpen:new Map(),incidentRenderSignature:null,incidentActionState:new Map(),timer:null};
 const client=new McpClient('/mcp',event=>{if(event.ok)$('last-updated').textContent='MCP phản hồi gần nhất: '+new Date().toLocaleTimeString('vi-VN');},getAccessToken);
 function setConnection(value,label){$('connection-state').dataset.state=value;$('connection-state').lastElementChild.textContent=label;$('side-status').textContent=label;$('side-host').textContent=location.host||'/mcp';$('tool-count').textContent=state.connected?state.tools.length+' tools':'Chưa kết nối';$('refresh-button').disabled=!state.connected||state.busy;}
 function banner(message){$('banner').textContent=message||'';$('banner').hidden=!message;}
@@ -63,17 +63,40 @@ const proposalTitle=document.createElement('summary');proposalTitle.textContent=
 const code=document.createElement('pre');code.textContent=ai.proposedScript;code.style.whiteSpace='pre-wrap';code.style.overflowX='auto';
 const requestButton=document.createElement('button');requestButton.type='button';requestButton.className='button primary incident-execute-button';requestButton.textContent=ai.proposalKind==='diagnostic'?'Duyệt và chạy command chẩn đoán':'Duyệt và thực thi bằng quyền root';
 const requestStatus=document.createElement('small');requestStatus.className='incident-execution-status';
+const actionKey=String(incident.incidentId||'unknown')+':'+ai.proposedScript;
+const rememberedAction=state.incidentActionState.get(actionKey);
 const proposalAlreadyExecuted=typeof ai.lastExecutedScript==='string'&&ai.lastExecutedScript===ai.proposedScript;
 if(proposalAlreadyExecuted){requestButton.disabled=true;requestButton.textContent='Command đã chạy · không chạy lại';requestStatus.textContent=ai.followupStatus==='failed'?'AI chưa tạo được phương án tiếp theo: '+String(ai.followupError||'Lỗi không xác định')+'. Command cũ đã bị khóa để tránh chạy lại.':ai.followupStatus==='running'?'AI đang phân tích kết quả thực thi.':'Command này đã được thực thi.';}
 const executionOutput=document.createElement('pre');executionOutput.className='incident-execution-output';executionOutput.hidden=true;
+const applyRememberedAction=()=>{
+const saved=state.incidentActionState.get(actionKey);
+if(!saved)return;
+requestButton.disabled=Boolean(saved.disabled);
+requestButton.classList.toggle('is-running',Boolean(saved.running));
+if(typeof saved.buttonText==='string')requestButton.textContent=saved.buttonText;
+if(typeof saved.statusText==='string')requestStatus.textContent=saved.statusText;
+if(typeof saved.output==='string'&&saved.output){executionOutput.hidden=false;executionOutput.textContent=saved.output;}
+};
+const saveActionState=(patch)=>{
+const saved={...(state.incidentActionState.get(actionKey)||{}),...patch};
+state.incidentActionState.set(actionKey,saved);
+applyRememberedAction();
+return saved;
+};
+if(!proposalAlreadyExecuted)applyRememberedAction();
 requestButton.addEventListener('click',async()=>{
-if(proposalAlreadyExecuted)return;
+const saved=state.incidentActionState.get(actionKey);
+if(proposalAlreadyExecuted||saved?.running||saved?.locked)return;
 if(!window.confirm('Xác nhận chạy chính xác nội dung command/script đang hiển thị bằng quyền root? Hãy đọc toàn bộ lệnh trước khi tiếp tục. Lệnh có thể thay đổi hoặc phá hỏng hệ thống.'))return;
 let executed=false;
-const busy=(label)=>{requestButton.disabled=true;requestButton.classList.add('is-running');requestButton.textContent=label;requestStatus.textContent=label;};
+const busy=(label)=>saveActionState({disabled:true,running:true,buttonText:label,statusText:label});
 busy('Đang tạo yêu cầu…');
 try{
-const result=await client.callTool('request_shell_remediation',{script:ai.proposedScript,reason:'AI đề xuất xử lý sự cố: '+String(incident.title||incident.category||'Linux incident').slice(0,300)});
+let result=state.incidentActionState.get(actionKey)?.request||null;
+if(!result){
+result=await client.callTool('request_shell_remediation',{script:ai.proposedScript,reason:'AI đề xuất xử lý sự cố: '+String(incident.title||incident.category||'Linux incident').slice(0,300)});
+saveActionState({request:result});
+}
 const token=await getAccessToken();if(!token)throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
 busy('Đang thực thi bằng quyền root…');
 const response=await fetch('/dashboard/api/remediation/approve',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({request_id:result.requestId,script_sha256:result.scriptSha256}),cache:'no-store',credentials:'same-origin',redirect:'error'});
@@ -93,16 +116,13 @@ busy('AI đang đánh giá kết quả…');
 const followup=await fetch('/agent/remediation/followup',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({incident_id:incident.incidentId,request_id:execution.requestId||result.requestId,status:execution.status,exit_code:execution.exitCode??null,stdout:String(execution.stdout||'').slice(0,12000),stderr:String(execution.stderr||'').slice(0,12000)}),cache:'no-store',credentials:'same-origin',redirect:'error'});
 const next=await followup.json().catch(()=>({}));
 if(!followup.ok)throw new Error(String(next.error||'AI follow-up HTTP '+followup.status));
-requestButton.classList.remove('is-running');
-requestButton.disabled=true;
-requestButton.textContent=next.status==='proposal_ready'?'AI đã tạo phương án tiếp theo':'Incident đã được giải quyết';
-requestStatus.textContent=next.status==='proposal_ready'?'AI đã phân tích kết quả và tạo command/script tiếp theo. Phương án mới đã tải lên bên dưới; phải duyệt riêng trước khi chạy.':'Monitor xác nhận incident không còn active.';
+const successText=next.status==='proposal_ready'?'AI đã tạo phương án tiếp theo':'Incident đã được giải quyết';
+const successStatus=next.status==='proposal_ready'?'AI đã phân tích kết quả và tạo command/script tiếp theo. Phương án mới đã tải lên bên dưới; phải duyệt riêng trước khi chạy.':'Monitor xác nhận incident không còn active.';
+saveActionState({disabled:true,running:false,locked:true,buttonText:successText,statusText:successStatus});
 await refresh();
 }catch(error){
-requestButton.classList.remove('is-running');
-requestButton.disabled=executed;
-requestButton.textContent=executed?'Lệnh đã chạy · bước tiếp theo chưa hoàn tất':'Thử lại bước thực thi';
-requestStatus.textContent='Không hoàn tất được luồng thực thi: '+errorText(error);
+const failureText='Không hoàn tất được luồng thực thi: '+errorText(error);
+saveActionState({disabled:executed,running:false,locked:executed,buttonText:executed?'Lệnh đã chạy · bước tiếp theo chưa hoàn tất':'Thử lại bước thực thi',statusText:failureText});
 }
 });
 proposal.append(proposalTitle,code,requestButton,requestStatus,executionOutput);row.append(proposal);
