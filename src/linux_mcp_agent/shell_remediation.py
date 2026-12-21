@@ -36,6 +36,10 @@ def _script_digest(script: str) -> str:
     return hashlib.sha256(script.encode("utf-8")).hexdigest()
 
 
+def _valid_script(script: str) -> bool:
+    return all(character in "\\n\\t" or (ord(character) >= 32 and ord(character) != 127) for character in script)
+
+
 def create_shell_request(
     script: str,
     reason: str,
@@ -48,7 +52,7 @@ def create_shell_request(
     if not isinstance(script, str) or not script.strip():
         raise RemediationError("A non-empty shell script is required")
     encoded = script.encode("utf-8")
-    if len(encoded) > _MAX_SCRIPT_BYTES or "\x00" in script or not is_safe_remediation_text(script):
+    if len(encoded) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The shell script is invalid or exceeds the 12 KB limit")
     if not isinstance(reason, str) or not 8 <= len(reason.strip()) <= _MAX_REASON or not is_safe_remediation_text(reason):
         raise RemediationError("The remediation reason must contain 8-800 printable characters")
