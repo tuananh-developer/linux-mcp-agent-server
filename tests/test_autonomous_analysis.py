@@ -66,7 +66,7 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     monkeypatch.setattr(
         CredentialVault,
         "from_environment",
-        classmethod(lambda _cls: cast(Any, FakeVault())),
+        cast(Any, classmethod(lambda _cls: FakeVault())),
     )
     observed: dict[str, Any] = {}
 
