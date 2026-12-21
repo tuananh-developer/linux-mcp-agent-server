@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import hmac
 import json
 import os
 import pwd
@@ -334,6 +335,34 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
     return 1
 
 
+def approve_shell_request_noninteractive(
+    request_id: str, expected_sha256: str, policy: Any, service_uid: int
+) -> int:
+    """Execute one exact shell proposal after an authenticated Dashboard approval."""
+    if len(expected_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in expected_sha256):
+        raise RemediationError("Invalid shell proposal SHA-256")
+    request = load_any_request(request_id, policy, service_uid)
+    if request.get("action") != "run_shell_script":
+        raise RemediationError("This approval endpoint only accepts shell-script proposals")
+    if not hmac.compare_digest(request["scriptSha256"], expected_sha256):
+        raise RemediationError("The approved SHA-256 does not match the stored script")
+    target = "sha256:" + request["scriptSha256"]
+    claim_request(request_id, "approval_started")
+    append_audit(audit_record(request_id, "run_shell_script", target, "approval_started"))
+    result = execute_approved_shell(request["script"])
+    append_audit(audit_record(
+        request_id, "run_shell_script", target, result["status"],
+        scriptSha256=request["scriptSha256"], exitCode=result["exitCode"],
+        stdout=result["stdout"], stderr=result["stderr"],
+    ))
+    print(json.dumps({
+        "requestId": request_id,
+        "scriptSha256": request["scriptSha256"],
+        **result,
+    }, ensure_ascii=False))
+    return 0 if result["status"] == "completed" else 1
+
+
 def reject_request(request_id: str, policy: Any, service_uid: int) -> int:
     request = load_any_request(request_id, policy, service_uid)
     action, target = format_request(request)
@@ -356,6 +385,9 @@ def main() -> int:
     commands.add_parser("list", help="List valid pending recovery proposals")
     approve = commands.add_parser("approve", help="Approve one exact recovery action")
     approve.add_argument("request_id")
+    approve_shell = commands.add_parser("approve-shell", help="Execute one exact script approved in the Dashboard")
+    approve_shell.add_argument("request_id")
+    approve_shell.add_argument("sha256")
     reject = commands.add_parser("reject", help="Reject one pending recovery proposal")
     reject.add_argument("request_id")
     args = parser.parse_args()
@@ -367,6 +399,8 @@ def main() -> int:
             return list_requests(policy, service_uid)
         if args.command == "approve":
             return approve_request(args.request_id, policy, service_uid)
+        if args.command == "approve-shell":
+            return approve_shell_request_noninteractive(args.request_id, args.sha256, policy, service_uid)
         if args.command == "reject":
             return reject_request(args.request_id, policy, service_uid)
         parser.error("Unknown command")
