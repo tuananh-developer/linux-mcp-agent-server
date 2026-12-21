@@ -549,6 +549,7 @@ async def test_encrypted_provider_credentials_are_scoped_to_keycloak_subject(
     monkeypatch.setenv("MCP_ALLOWED_HOSTS", "127.0.0.1:3002")
     monkeypatch.setenv("PROVIDER_VAULT_KEY_FILE", str(tmp_path / "vault.key"))
     monkeypatch.setenv("PROVIDER_VAULT_FILE", str(tmp_path / "provider-credentials.json"))
+    monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "monitor" / "incidents"))
     monkeypatch.delenv("CREDENTIALS_DIRECTORY", raising=False)
     (tmp_path / "vault.key").write_bytes(b"v" * 32)
     (tmp_path / "vault.key").chmod(0o600)
@@ -653,6 +654,36 @@ async def test_encrypted_provider_credentials_are_scoped_to_keycloak_subject(
         assert deleted_by_b.status_code == 200
         assert deleted_by_b.json()["deleted"] is False
         assert (await client.get("/agent/credentials", headers=user_a)).json()["credentials"]
+
+        enabled = await client.post(
+            "/agent/automation",
+            headers=user_a,
+            json={"enabled": True, "provider": "openrouter", "model": "openrouter/free"},
+        )
+        assert enabled.status_code == 200, enabled.text
+        assert enabled.json()["enabled"] is True
+        assert enabled.json()["managedByCurrentUser"] is True
+        assert "user-a-secret" not in enabled.text
+
+        status_a = await client.get("/agent/automation", headers=user_a)
+        assert status_a.status_code == 200
+        assert status_a.json()["provider"] == "openrouter"
+        status_b = await client.get("/agent/automation", headers=user_b)
+        assert status_b.status_code == 200
+        assert status_b.json() == {"enabled": True, "managedByCurrentUser": False}
+
+        blocked_delete = await client.delete("/agent/credentials/openrouter", headers=user_a)
+        assert blocked_delete.status_code == 409
+        blocked_disable = await client.post(
+            "/agent/automation", headers=user_b, json={"enabled": False}
+        )
+        assert blocked_disable.status_code == 400
+
+        disabled = await client.post(
+            "/agent/automation", headers=user_a, json={"enabled": False}
+        )
+        assert disabled.status_code == 200, disabled.text
+        assert disabled.json()["enabled"] is False
 
         deleted_by_a = await client.delete("/agent/credentials/openrouter", headers=user_a)
         assert deleted_by_a.status_code == 200
