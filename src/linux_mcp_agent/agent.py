@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.error import HTTPError, URLError
@@ -19,6 +20,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
+from linux_mcp_agent.autonomous_analysis import analyze_remediation_execution
+from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
 from linux_mcp_agent.config import ConfigurationError, Settings
 from linux_mcp_agent.credential_vault import PROVIDERS, CredentialVault, CredentialVaultError
@@ -466,6 +469,98 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
                 {"error": str(exc)}, status_code=status_code, headers={"Cache-Control": "no-store"}
             )
 
+
+
+    async def remediation_followup(request: Request) -> JSONResponse:
+        """Use an approved command's result to create, never execute, the next proposal."""
+        if (denied := await authorize(request)) is not None:
+            return denied
+        if settings.auth_mode != "keycloak":
+            return JSONResponse(
+                {"error": "Remediation follow-up requires Keycloak authentication."},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            subject = subject_for(request)
+            if subject not in settings.remediation_approver_subjects:
+                return JSONResponse(
+                    {"error": "This Keycloak account is not an approved shell operator."},
+                    status_code=403,
+                    headers={"Cache-Control": "no-store"},
+                )
+            automation = auto_analysis_store.load()
+            if automation is None or automation["subject"] != subject:
+                return JSONResponse(
+                    {"error": "Automatic analysis must be enabled by this approved operator."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            payload = await read_json_body(request, 28_000)
+            required = {"incident_id", "request_id", "status", "exit_code", "stdout", "stderr"}
+            if set(payload) != required:
+                raise AgentError("Remediation follow-up fields are invalid.")
+            incident_id = payload.get("incident_id")
+            request_id = payload.get("request_id")
+            status = payload.get("status")
+            exit_code = payload.get("exit_code")
+            stdout = payload.get("stdout")
+            stderr = payload.get("stderr")
+            if not isinstance(incident_id, str) or not re.fullmatch(r"[a-f0-9]{32}", incident_id):
+                raise AgentError("Incident ID is invalid.")
+            if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
+                raise AgentError("Remediation request ID is invalid.")
+            if status not in {"completed", "failed", "timed_out", "execution_failed"}:
+                raise AgentError("Execution status is invalid.")
+            if exit_code is not None and type(exit_code) is not int:
+                raise AgentError("Execution exit code is invalid.")
+            if not isinstance(stdout, str) or len(stdout.encode("utf-8")) > 12_000:
+                raise AgentError("Execution stdout is invalid or too large.")
+            if not isinstance(stderr, str) or len(stderr.encode("utf-8")) > 12_000:
+                raise AgentError("Execution stderr is invalid or too large.")
+
+            store = IncidentStore(settings.monitor_incidents_dir)
+            incident = await asyncio.to_thread(store.get_incident, incident_id)
+            if incident.get("status") != "active":
+                return JSONResponse(
+                    {"status": "resolved", "incidentId": incident_id},
+                    headers={"Cache-Control": "no-store"},
+                )
+            current = incident.get("autoAnalysis")
+            if not isinstance(current, dict) or not isinstance(current.get("proposedScript"), str):
+                return JSONResponse(
+                    {"error": "The incident has no current shell proposal."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            if current.get("lastExecutionRequestId") == request_id:
+                return JSONResponse(
+                    {"error": "This execution result has already been analyzed."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            execution = {
+                "requestId": request_id,
+                "status": status,
+                "exitCode": exit_code,
+                "stdout": stdout,
+                "stderr": stderr,
+            }
+            async with provider_limit:
+                result = await analyze_remediation_execution(
+                    settings, store, incident_id, execution, auto_analysis_store
+                )
+            return JSONResponse(result, headers={"Cache-Control": "no-store"})
+        except (AgentError, AutoAnalysisConfigError, CredentialVaultError, ValueError) as exc:
+            status_code = 413 if str(exc).startswith("Request vượt quá") else 400
+            return JSONResponse(
+                {"error": str(exc)}, status_code=status_code, headers={"Cache-Control": "no-store"}
+            )
+        except RuntimeError as exc:
+            return JSONResponse(
+                {"error": str(exc)}, status_code=502, headers={"Cache-Control": "no-store"}
+            )
+
     async def list_credentials(request: Request) -> JSONResponse:
         if (denied := await authorize(request)) is not None:
             return denied
@@ -541,6 +636,7 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
         Route("/agent/credentials", list_credentials, methods=["GET"]),
         Route("/agent/automation", automatic_analysis_status, methods=["GET"]),
         Route("/agent/automation", configure_automatic_analysis, methods=["POST"]),
+        Route("/agent/remediation/followup", remediation_followup, methods=["POST"]),
         Route("/agent/credentials/{provider:str}", delete_credential, methods=["DELETE"]),
         Route("/agent/test", test_provider, methods=["POST"]),
         Route("/agent/chat", chat, methods=["POST"]),

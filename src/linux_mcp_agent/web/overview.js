@@ -49,31 +49,48 @@ if(typeof ai.proposedScript==='string'&&ai.proposedScript.trim()){
 const proposal=document.createElement('details');proposal.className='incident-ai';
 const proposalTitle=document.createElement('summary');proposalTitle.textContent=ai.proposalKind==='diagnostic'?'Command chẩn đoán chỉ đọc · chưa thực thi':'AI đề xuất command/script · chưa thực thi';
 const code=document.createElement('pre');code.textContent=ai.proposedScript;code.style.whiteSpace='pre-wrap';code.style.overflowX='auto';
-const requestButton=document.createElement('button');requestButton.type='button';requestButton.textContent=ai.proposalKind==='diagnostic'?'Tạo yêu cầu chạy command chẩn đoán':'Tạo yêu cầu thực thi (cần root duyệt)';
-const requestStatus=document.createElement('small');
+const requestButton=document.createElement('button');requestButton.type='button';requestButton.className='button primary incident-execute-button';requestButton.textContent=ai.proposalKind==='diagnostic'?'Duyệt và chạy command chẩn đoán':'Duyệt và thực thi bằng quyền root';
+const requestStatus=document.createElement('small');requestStatus.className='incident-execution-status';
+const executionOutput=document.createElement('pre');executionOutput.className='incident-execution-output';executionOutput.hidden=true;
 requestButton.addEventListener('click',async()=>{
-requestButton.disabled=true;requestStatus.textContent='Đang tạo yêu cầu…';
+if(!window.confirm('Xác nhận chạy chính xác nội dung command/script đang hiển thị bằng quyền root? Hãy đọc toàn bộ lệnh trước khi tiếp tục. Lệnh có thể thay đổi hoặc phá hỏng hệ thống.'))return;
+let executed=false;
+const busy=(label)=>{requestButton.disabled=true;requestButton.classList.add('is-running');requestButton.textContent=label;requestStatus.textContent=label;};
+busy('Đang tạo yêu cầu…');
 try{
-const result=await client.callTool('request_shell_remediation',{script:ai.proposedScript,reason:'AI đề xuất sửa sự cố: '+String(incident.title||incident.category||'Linux incident').slice(0,300)});
-requestStatus.textContent='Đã tạo yêu cầu '+String(result.requestId||'')+'. Script chưa chạy. Chỉ bấm tiếp nếu đã đọc và chấp nhận toàn bộ lệnh sẽ chạy với quyền root.';
-const approveButton=document.createElement('button');approveButton.type='button';approveButton.textContent='Duyệt và thực thi bằng quyền root';
-approveButton.addEventListener('click',async()=>{
-if(!window.confirm('Xác nhận chạy chính xác script SHA-256 '+String(result.scriptSha256||'')+' với quyền root? Script có thể thay đổi hoặc phá hỏng hệ thống.'))return;
-approveButton.disabled=true;requestStatus.textContent='Đang chờ root executor…';
-try{
+const result=await client.callTool('request_shell_remediation',{script:ai.proposedScript,reason:'AI đề xuất xử lý sự cố: '+String(incident.title||incident.category||'Linux incident').slice(0,300)});
 const token=await getAccessToken();if(!token)throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
+busy('Đang thực thi bằng quyền root…');
 const response=await fetch('/dashboard/api/remediation/approve',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({request_id:result.requestId,script_sha256:result.scriptSha256}),cache:'no-store',credentials:'same-origin',redirect:'error'});
 const execution=await response.json().catch(()=>({}));
 if(!response.ok)throw new Error(String(execution.error||'HTTP '+response.status));
+executed=true;
+requestButton.classList.remove('is-running');
+requestButton.disabled=true;
+const executionOk=execution.status==='completed'&&execution.exitCode===0;
+requestButton.textContent=executionOk?'Đã thực thi':'Thực thi thất bại';
 requestStatus.textContent='Kết quả: '+String(execution.status||'unknown')+' · exit code '+String(execution.exitCode??'n/a')+' · Request '+String(execution.requestId||result.requestId);
-if(execution.stdout)requestStatus.textContent+=' · stdout: '+String(execution.stdout).slice(0,1500);
-if(execution.stderr)requestStatus.textContent+=' · stderr: '+String(execution.stderr).slice(0,1500);
-}catch(error){requestStatus.textContent='Không thực thi được: '+errorText(error);approveButton.disabled=false;}
+const outputParts=[];
+if(execution.stdout)outputParts.push('STDOUT\n'+String(execution.stdout).slice(0,5000));
+if(execution.stderr)outputParts.push('STDERR\n'+String(execution.stderr).slice(0,5000));
+if(outputParts.length){executionOutput.hidden=false;executionOutput.textContent=outputParts.join('\n\n');}
+busy('AI đang đánh giá kết quả…');
+const followup=await fetch('/agent/remediation/followup',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({incident_id:incident.incidentId,request_id:execution.requestId||result.requestId,status:execution.status,exit_code:execution.exitCode??null,stdout:String(execution.stdout||'').slice(0,12000),stderr:String(execution.stderr||'').slice(0,12000)}),cache:'no-store',credentials:'same-origin',redirect:'error'});
+const next=await followup.json().catch(()=>({}));
+if(!followup.ok)throw new Error(String(next.error||'AI follow-up HTTP '+followup.status));
+requestButton.classList.remove('is-running');
+requestButton.disabled=true;
+requestButton.textContent=next.status==='proposal_ready'?'AI đã tạo phương án tiếp theo':'Incident đã được giải quyết';
+requestStatus.textContent=next.status==='proposal_ready'?'AI đã phân tích kết quả và tạo command/script tiếp theo. Phương án mới đã tải lên bên dưới; phải duyệt riêng trước khi chạy.':'Monitor xác nhận incident không còn active.';
+await refresh();
+}catch(error){
+requestButton.classList.remove('is-running');
+requestButton.disabled=executed;
+requestButton.textContent=executed?'Lệnh đã chạy · bước tiếp theo chưa hoàn tất':'Thử lại bước thực thi';
+requestStatus.textContent='Không hoàn tất được luồng thực thi: '+errorText(error);
+}
 });
-proposal.append(approveButton);
-}catch(error){requestStatus.textContent='Không tạo được yêu cầu: '+errorText(error);requestButton.disabled=false;}
-});
-proposal.append(proposalTitle,code,requestButton,requestStatus);row.append(proposal);
+proposal.append(proposalTitle,code,requestButton,requestStatus,executionOutput);row.append(proposal);
 }
 }else if(ai&&ai.status==='failed'){
 const note=document.createElement('small');note.className='incident-ai-error';

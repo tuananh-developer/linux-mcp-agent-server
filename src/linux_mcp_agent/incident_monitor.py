@@ -309,6 +309,36 @@ class IncidentStore:
                 if proposal_kind not in {"ai", "diagnostic"}:
                     raise ValueError("Invalid automatic shell proposal kind")
                 safe["proposalKind"] = proposal_kind
+            remediation_iteration = analysis.get("remediationIteration")
+            if remediation_iteration is not None:
+                if type(remediation_iteration) is not int or not 1 <= remediation_iteration <= 6:
+                    raise ValueError("Invalid remediation iteration")
+                safe["remediationIteration"] = remediation_iteration
+            last_request_id = analysis.get("lastExecutionRequestId")
+            if last_request_id is not None:
+                if not isinstance(last_request_id, str) or not _INCIDENT_ID_RE.fullmatch(last_request_id):
+                    raise ValueError("Invalid last execution request ID")
+                safe["lastExecutionRequestId"] = last_request_id
+            last_status = analysis.get("lastExecutionStatus")
+            if last_status is not None:
+                if last_status not in {"completed", "failed", "timed_out", "execution_failed"}:
+                    raise ValueError("Invalid last execution status")
+                safe["lastExecutionStatus"] = last_status
+            if "lastExecutionExitCode" in analysis:
+                last_exit_code = analysis.get("lastExecutionExitCode")
+                if last_exit_code is not None and type(last_exit_code) is not int:
+                    raise ValueError("Invalid last execution exit code")
+                safe["lastExecutionExitCode"] = last_exit_code
+            last_execution_at = analysis.get("lastExecutionAt")
+            if last_execution_at is not None:
+                if not isinstance(last_execution_at, str) or len(last_execution_at) > 64:
+                    raise ValueError("Invalid last execution timestamp")
+                safe["lastExecutionAt"] = last_execution_at
+            last_summary = analysis.get("lastExecutionSummary")
+            if last_summary is not None:
+                if not isinstance(last_summary, str) or len(last_summary) > 1200:
+                    raise ValueError("Invalid last execution summary")
+                safe["lastExecutionSummary"] = last_summary
         else:
             error = analysis.get("error")
             retry_at = analysis.get("retryAt", 0)

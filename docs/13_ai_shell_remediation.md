@@ -4,11 +4,12 @@ The automatic incident worker attaches one fenced `bash`/`sh` proposal to each s
 
 ## Approval flow
 
-1. The incident card displays the complete proposal. Read the entire script before proceeding.
-2. **Create request** stores the exact script, reason, requester, expiry and SHA-256 under the service-private remediation request directory.
-3. **Duyệt và thực thi bằng quyền root** asks for browser confirmation, then the Dashboard sends a same-origin HTTPS request directly to `/dashboard/api/remediation/approve`. The approval endpoint is deliberately an HTTP route, not an MCP tool, so the Chat/agent cannot invoke it as a tool.
-4. The endpoint validates the browser Origin, Keycloak bearer token and allowlisted subject. It invokes only the root CLI's `approve-shell` subcommand through non-interactive sudo. The root CLI independently introspects the original token against Keycloak and checks the same subject allowlist; it does not trust the application's authorization decision.
-5. The root CLI asks the host systemd manager to launch a short-lived root unit. That unit re-reads the request, verifies the request owner, permissions, expiry, one-time state and exact SHA-256, then executes the stored script and records its hash, exit code and bounded output in the root-owned remediation audit log.
+1. The incident card displays the complete command or script. Read it before proceeding.
+2. One **Duyệt và thực thi** click asks for confirmation, creates a one-time request containing the exact command, requester, expiry and SHA-256, then waits while the privileged executor runs it. The button shows a spinner and the Dashboard displays the exit code, stdout and stderr when it finishes.
+3. The Dashboard sends a same-origin HTTPS request to `/dashboard/api/remediation/approve`. This is an HTTP route, not an MCP tool, so the Chat/agent cannot approve or execute commands.
+4. The endpoint validates browser Origin, Keycloak bearer token and the operator subject allowlist. It invokes only the root CLI's `approve-shell` subcommand through non-interactive sudo. The root CLI independently introspects the token and checks the same allowlist.
+5. The root CLI launches a one-shot host-level systemd unit. The unit re-reads the request, verifies ownership, permissions, expiry, single-use state and exact SHA-256, then executes the exact stored command and records the result in the root-owned audit log.
+6. After every execution, the Dashboard sends the bounded result to the configured AI provider. The output is treated as untrusted data and common secret formats are redacted. AI determines whether the incident is resolved or proposes the next verification/repair command. The Dashboard refreshes to show it. **The next command is never executed automatically: every iteration requires another explicit operator approval.**
 
 A script is executed by Bash as root. This is deliberately general-purpose, not a sandbox: an approved script can change system configuration, install packages, restart services, or destroy data. Never approve a script you have not reviewed.
 
@@ -50,4 +51,5 @@ For multiple trusted operators, separate subject IDs with commas. Ordinary `mcp.
 - Execution timeout: 120 seconds.
 - Captured stdout/stderr: at most 12 KB each.
 - A request can be claimed only once. A changed script fails SHA-256 validation.
-- The AI worker receives no MCP tools and no journal logs. AI output is untrusted; human review is mandatory.
+- The initial AI worker and follow-up analyzer receive no MCP tools. Follow-up analysis receives only bounded execution output from an approved command, with common secret patterns redacted.
+- Each incident allows at most six follow-up proposal rounds. Every command is separately approved; no AI-generated follow-up runs automatically.

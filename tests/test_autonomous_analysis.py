@@ -272,3 +272,103 @@ async def test_completed_incident_without_script_is_reanalyzed_with_read_only_co
         "journalctl --no-pager -n 80 -u demo.service"
     )
     assert "command chẩn đoán chỉ đọc" in result["analysis"]
+
+@pytest.mark.asyncio
+async def test_failed_approved_command_generates_next_proposal_without_executing(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from linux_mcp_agent.autonomous_analysis import analyze_remediation_execution
+
+    incidents = IncidentStore(tmp_path / "monitor" / "incidents")
+    created = incidents.reconcile([{
+        "fingerprint": "service:demo.service",
+        "severity": "critical",
+        "category": "service_unavailable",
+        "title": "Demo service unavailable",
+        "summary": "The explicitly monitored service is inactive.",
+        "evidence": {"unit": "demo.service", "activeState": "inactive"},
+    }])
+    incident_id = str(created[0]["incidentId"])
+    incidents.update_auto_analysis(incident_id, {
+        "status": "complete",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "analysis": "The service is unavailable.",
+        "analyzedAt": "2026-12-21T10:01:00Z",
+        "attempts": 1,
+        "proposedScript": "systemctl start demo.service",
+        "proposalKind": "ai",
+    })
+    automation = AutoAnalysisConfigStore(tmp_path / "monitor" / "auto-analysis.json")
+    automation.enable("subject-a", "openrouter", "openrouter/free")
+
+    class FakeVault:
+        def get(self, _subject: str, _provider: str) -> dict[str, str]:
+            return {"api_key": "fake-key"}
+
+    monkeypatch.setattr(
+        CredentialVault,
+        "from_environment",
+        cast(Any, classmethod(lambda _cls: FakeVault())),
+    )
+    observed: dict[str, Any] = {}
+
+    async def fake_chat(
+        _self: ProviderGateway,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        observed["prompt"] = messages[0]["content"]
+        observed["tools"] = tools
+        return {
+            "message": {
+                "role": "assistant",
+                "content": (
+                    "Lệnh start thất bại vì service unit cần được kiểm tra. "
+                    "Bước tiếp theo thu thập trạng thái chi tiết.\n"
+                    + chr(96) * 3 + "bash\n"
+                    + "systemctl status --no-pager --full demo.service; "
+                    + "journalctl --no-pager -n 50 -u demo.service\n"
+                    + chr(96) * 3
+                ),
+                "tool_calls": [],
+            }
+        }
+
+    monkeypatch.setattr(ProviderGateway, "chat", fake_chat)
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            allowed_restart_units=(),
+            allowed_start_units=("demo.service",),
+            allowed_log_cleanup_dirs=(),
+            log_cleanup_min_age_days=30,
+        ),
+    )
+    result = await analyze_remediation_execution(
+        settings,
+        incidents,
+        incident_id,
+        {
+            "requestId": "a" * 32,
+            "status": "failed",
+            "exitCode": 5,
+            "stdout": "",
+            "stderr": "Failed to start demo.service: bad unit config",
+        },
+        automation,
+    )
+
+    assert result["status"] == "proposal_ready"
+    assert result["remediationIteration"] == 1
+    assert result["proposedScript"].startswith("systemctl status")
+    assert observed["tools"] == []
+    assert "Failed to start demo.service" in observed["prompt"]
+    assert "Do not use sudo" in observed["prompt"]
+    saved = incidents.get_incident(incident_id)["autoAnalysis"]
+    assert saved["lastExecutionRequestId"] == "a" * 32
+    assert saved["lastExecutionStatus"] == "failed"
+    assert saved["remediationIteration"] == 1
+    assert saved["proposedScript"] == result["proposedScript"]
+
