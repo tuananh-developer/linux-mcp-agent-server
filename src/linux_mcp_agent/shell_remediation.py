@@ -120,7 +120,7 @@ def load_shell_request(
         raise RemediationError("The shell proposal structure is invalid")
     script, digest = value.get("script"), value.get("scriptSha256")
     reason, requester = value.get("reason"), value.get("requestedBy")
-    if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not is_safe_remediation_text(script):
+    if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script or not _valid_script(script):
         raise RemediationError("The proposed shell script is invalid")
     if not isinstance(digest, str) or digest != _script_digest(script):
         raise RemediationError("The shell script hash does not match; approval is invalid")
