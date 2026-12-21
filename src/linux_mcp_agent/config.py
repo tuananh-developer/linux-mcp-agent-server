@@ -68,6 +68,7 @@ class Settings:
     log_cleanup_min_age_days: int
     max_log_cleanup_files: int
     remediation_request_ttl_seconds: int
+    remediation_approver_subjects: tuple[str, ...]
     monitor_enabled: bool
     monitor_interval_seconds: int
     monitor_incidents_dir: Path
@@ -185,6 +186,15 @@ class Settings:
         ):
             raise ConfigurationError("ALLOWED_SYSTEMD_UNITS must contain valid .service unit names")
 
+        remediation_approver_subjects = _csv(os.getenv("MCP_REMEDIATION_APPROVER_SUBJECTS"))
+        if len(remediation_approver_subjects) > 20 or any(
+            len(subject) > 255 or any(ord(character) < 32 or ord(character) == 127 for character in subject)
+            for subject in remediation_approver_subjects
+        ):
+            raise ConfigurationError(
+                "MCP_REMEDIATION_APPROVER_SUBJECTS must contain at most 20 printable Keycloak subject IDs"
+            )
+
         monitor_enabled_raw = os.getenv("MONITOR_ENABLED", "true").strip().lower()
         if monitor_enabled_raw not in {"true", "false"}:
             raise ConfigurationError("MONITOR_ENABLED must be true or false")
@@ -260,6 +270,7 @@ class Settings:
             log_cleanup_min_age_days=remediation_policy.log_cleanup_min_age_days,
             max_log_cleanup_files=remediation_policy.max_log_cleanup_files,
             remediation_request_ttl_seconds=remediation_policy.request_ttl_seconds,
+            remediation_approver_subjects=remediation_approver_subjects,
             monitor_enabled=monitor_enabled_raw == "true",
             monitor_interval_seconds=monitor_interval,
             monitor_incidents_dir=monitor_incidents_dir,
