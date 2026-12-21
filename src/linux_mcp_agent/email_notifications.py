@@ -167,17 +167,20 @@ def _plan_lines(plan: dict[str, Any]) -> list[str]:
         item = cast(dict[str, Any], raw_item)
         title = str(item.get("title", "Review the incident"))[:300]
         risk = str(item.get("risk", "unknown"))[:32]
-            approval = " — requires administrator approval" if item.get("requiresApproval") is True else ""
-            lines.append(f"{index}. {title} (risk: {risk}){approval}")
-            reason = item.get("reason")
-            if isinstance(reason, str) and reason:
-                lines.append(f"   Reason: {reason[:500]}")
-            operator_step = item.get("operatorStep")
-            if isinstance(operator_step, str) and operator_step:
-                lines.append(f"   Operator step: {operator_step[:500]}")
+        approval = (
+            " — requires administrator approval"
+            if item.get("requiresApproval") is True
+            else ""
+        )
+        lines.append(f"{index}. {title} (risk: {risk}){approval}")
+        reason = item.get("reason")
+        if isinstance(reason, str) and reason:
+            lines.append(f"   Reason: {reason[:500]}")
+        operator_step = item.get("operatorStep")
+        if isinstance(operator_step, str) and operator_step:
+            lines.append(f"   Operator step: {operator_step[:500]}")
     lines.append("No host changes were made by the monitor, AI triage worker or email worker.")
     return lines
-
 
 def _build_email(
     settings: SMTPSettings,
@@ -273,12 +276,12 @@ def _build_email(
         item = cast(dict[str, Any], raw_item)
         title_text = html.escape(str(item.get("title", "Review the incident"))[:300])
         reason = html.escape(str(item.get("reason", ""))[:500])
-            approval = (
-                "<strong>Administrator approval required.</strong>"
-                if item.get("requiresApproval") is True
-                else "Read-only verification."
-            )
-            recommendation_html += f"<li><strong>{title_text}</strong><br>{reason}<br>{approval}</li>"
+        approval = (
+            "<strong>Administrator approval required.</strong>"
+            if item.get("requiresApproval") is True
+            else "Read-only verification."
+        )
+        recommendation_html += f"<li><strong>{title_text}</strong><br>{reason}<br>{approval}</li>"
     if not recommendation_html:
         recommendation_html = "<li>No specific recovery action is available.</li>"
 
