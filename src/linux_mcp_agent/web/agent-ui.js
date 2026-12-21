@@ -661,6 +661,12 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     updateProviderFeedback('Kết nối MCP để tải credential đã lưu cho tài khoản Keycloak.', 'idle');
     updateProviderPrivacyNote(false);
     $('agent-log-label').textContent = 'Cho phép AI phân tích log';
+    automationEnabled = false;
+    automationOwned = false;
+    automationSaving = false;
+    $('agent-auto-analysis').checked = false;
+    $('agent-auto-analysis').disabled = true;
+    $('agent-auto-analysis-status').textContent = 'Kết nối MCP để cấu hình phân tích tự động.';
     setRunning(false);
   }
 
