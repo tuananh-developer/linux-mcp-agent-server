@@ -13,6 +13,9 @@ def build_remediation_plan(
     incident: dict[str, Any],
     *,
     allowed_restart_units: tuple[str, ...] = (),
+    allowed_start_units: tuple[str, ...] = (),
+    allowed_log_cleanup_dirs: tuple[str, ...] = (),
+    log_cleanup_min_age_days: int = 30,
 ) -> dict[str, Any]:
     """Build a small, explainable plan from one stored incident."""
     incident_id = incident.get("incidentId")
@@ -63,23 +66,43 @@ def build_remediation_plan(
         mount_point = evidence.get("mountPoint")
         diagnosis = "A configured filesystem crossed its disk-usage threshold."
         confidence = "high"
-        recommendations.append(
-            {
-                "id": "inspect_disk_consumers",
-                "title": "Inspect the largest directories on the affected filesystem",
-                "risk": "low",
-                "requiresApproval": False,
-                "tool": None,
-                "arguments": {},
-                "operatorStep": (
-                    f"Inspect usage under {mount_point} and review retention policies. "
-                    "Do not delete files until their owner and purpose are known."
-                    if isinstance(mount_point, str)
-                    else "Inspect the affected filesystem and review retention policies before deleting anything."
-                ),
-                "reason": "The monitor reports capacity only; it has not identified which files are safe to remove.",
-            }
-        )
+        if allowed_log_cleanup_dirs:
+            recommendations.append(
+                {
+                    "id": "preview_allowlisted_rotated_logs",
+                    "title": "Preview old rotated logs in an administrator-approved directory",
+                    "risk": "low",
+                    "requiresApproval": False,
+                    "tool": "preview_rotated_log_cleanup",
+                    "arguments": {
+                        "directory": allowed_log_cleanup_dirs[0],
+                        "older_than_days": log_cleanup_min_age_days,
+                    },
+                    "reason": (
+                        "This is read-only and reports eligible rotated log files. "
+                        "It does not delete anything; any cleanup needs explicit user intent "
+                        "and a separate administrator approval."
+                    ),
+                }
+            )
+        else:
+            recommendations.append(
+                {
+                    "id": "inspect_disk_consumers",
+                    "title": "Inspect the largest directories on the affected filesystem",
+                    "risk": "low",
+                    "requiresApproval": False,
+                    "tool": None,
+                    "arguments": {},
+                    "operatorStep": (
+                        f"Inspect usage under {mount_point} and review retention policies. "
+                        "Do not delete files until their owner and purpose are known."
+                        if isinstance(mount_point, str)
+                        else "Inspect the affected filesystem and review retention policies before deleting anything."
+                    ),
+                    "reason": "No log-cleanup directory is allowlisted. The monitor reports capacity only and cannot identify safe files to remove.",
+                }
+            )
         verification_steps.append("Recheck filesystem usage after any operator-approved cleanup.")
     elif category == "service_check_failed":
         unit = evidence.get("unit")
@@ -101,7 +124,22 @@ def build_remediation_plan(
         unit = evidence.get("unit")
         diagnosis = "An explicitly monitored systemd service is not reported as active."
         confidence = "medium"
-        if isinstance(unit, str) and unit in allowed_restart_units:
+        if isinstance(unit, str) and unit in allowed_start_units:
+            recommendations.append(
+                {
+                    "id": "request_allowlisted_start",
+                    "title": f"Request an administrator-approved start of {unit}",
+                    "risk": "medium",
+                    "requiresApproval": True,
+                    "tool": "request_service_start",
+                    "arguments": {
+                        "unit": unit,
+                        "reason": f"Monitoring recorded this service as unavailable: {unit}",
+                    },
+                    "reason": "The service is reported unavailable. This creates a start proposal only; a root administrator must review and approve it.",
+                }
+            )
+        elif isinstance(unit, str) and unit in allowed_restart_units:
             recommendations.append(
                 {
                     "id": "request_allowlisted_restart",
@@ -166,7 +204,8 @@ def build_remediation_plan(
         "verificationSteps": verification_steps,
         "rollbackPlan": [
             "No changes have been made by this planner.",
-            "Any approved restart remains an operator action; follow the service-specific runbook if the outcome is worse.",
+            "Approved service starts/restarts remain administrator actions; follow the service-specific runbook if the outcome is worse.",
+            "Rotated-log cleanup is destructive and has no automatic rollback; only explicitly allowlisted old rotated logs can be considered.",
         ],
         "executionPerformed": False,
     }
