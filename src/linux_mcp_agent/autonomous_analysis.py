@@ -192,12 +192,12 @@ async def analyze_one_pending_incident(
                 "AI provider returned textual tool-call markup during read-only automatic analysis."
             )
         answer = answer[:_MAX_INCIDENT_SUMMARY_CHARS]
-        script_match = re.search(r"```(?:bash|sh)\\s*\\n(.*?)```", answer, flags=re.IGNORECASE | re.DOTALL)
+        script_match = re.search(r"```(?:bash|sh)\s*\n(.*?)```", answer, flags=re.IGNORECASE | re.DOTALL)
         proposed_script = script_match.group(1).strip() if script_match else None
         if proposed_script and (
             len(proposed_script.encode("utf-8")) > 12_000
-            or "\\x00" in proposed_script
-            or any(ord(character) < 32 and character not in "\\n\\t" for character in proposed_script)
+            or "\x00" in proposed_script
+            or any(ord(character) < 32 and character not in "\n\t" for character in proposed_script)
         ):
             raise RuntimeError("AI provider returned an invalid shell proposal.")
         payload = {
