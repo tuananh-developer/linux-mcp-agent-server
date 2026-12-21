@@ -184,6 +184,8 @@ def format_request(request: dict[str, Any]) -> tuple[str, str]:
     if action in {"restart_service", "start_service"}:
         verb = "restart" if action == "restart_service" else "start"
         return verb, request["unit"]
+    if action == "run_shell_script":
+        return "run approved shell script", "sha256:" + request["scriptSha256"]
     return "cleanup rotated logs", request["directory"]
 
 
@@ -223,7 +225,14 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
     print(f"Asked by: {request['requestedBy']}")
     print(f"Expires:  {request['expiresAt']}")
 
-    if action == "cleanup_rotated_logs":
+    if action == "run_shell_script":
+        print("SHA-256:  " + request["scriptSha256"])
+        print("WARNING: Arbitrary root shell. Review every line before approval.")
+        print("--- BEGIN EXACT SCRIPT ---")
+        print(request["script"])
+        print("--- END EXACT SCRIPT ---")
+        confirmation = input("To execute this exact script as root, type RUN " + request["scriptSha256"] + ": ")
+    elif action == "cleanup_rotated_logs":
         preview = preview_rotated_log_cleanup(
             request["directory"],
             request["olderThanDays"],
@@ -249,7 +258,8 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
         confirmation = input(f"To approve this exact action, type RESTART {target}: ")
 
     expected = (
-        f"CLEANUP {target} OLDER_THAN {request['olderThanDays']} DAYS"
+        "RUN " + request["scriptSha256"] if action == "run_shell_script"
+        else f"CLEANUP {target} OLDER_THAN {request['olderThanDays']} DAYS"
         if action == "cleanup_rotated_logs"
         else f"START {target}" if action == "start_service" else f"RESTART {target}"
     )
@@ -259,6 +269,20 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
 
     claim_request(request_id, "approval_started")
     append_audit(audit_record(request_id, action, target, "approval_started"))
+
+    if action == "run_shell_script":
+        result = execute_approved_shell(request["script"])
+        append_audit(audit_record(
+            request_id, action, target, result["status"],
+            scriptSha256=request["scriptSha256"], exitCode=result["exitCode"],
+            stdout=result["stdout"], stderr=result["stderr"],
+        ))
+        print("Shell execution: " + result["status"] + " (exit=" + str(result["exitCode"]) + ")")
+        if result["stdout"]:
+            print("--- stdout ---\\n" + result["stdout"])
+        if result["stderr"]:
+            print("--- stderr ---\\n" + result["stderr"], file=sys.stderr)
+        return 0 if result["status"] == "completed" else 1
 
     if action == "cleanup_rotated_logs":
         result = cleanup_rotated_logs(
