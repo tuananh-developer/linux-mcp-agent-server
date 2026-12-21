@@ -72,7 +72,7 @@ const retryButton=document.createElement('button');retryButton.type='button';ret
 const hasSavedExecutionResult=Boolean((ai.lastExecutionResult&&typeof ai.lastExecutionResult==='object'&&typeof ai.lastExecutionResult.status==='string'&&typeof ai.lastExecutionResult.stdout==='string'&&typeof ai.lastExecutionResult.stderr==='string')||(typeof ai.lastExecutionSummary==='string'&&ai.lastExecutionSummary.length>0&&typeof ai.lastExecutionStatus==='string'));
 retryButton.hidden=!(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&!remediationLimitReached&&hasSavedExecutionResult);
 if(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&remediationLimitReached){requestStatus.textContent='Đã dùng hết 6 vòng xử lý tự động. Cần operator kiểm tra thủ công; command cũ vẫn bị khóa.';}
-else if(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&!hasSavedExecutionResult){requestStatus.textContent='Incident này được xử lý bởi phiên bản cũ nên stdout/stderr chưa được lưu đầy đủ; không thể phân tích lại an toàn. Command cũ vẫn bị khóa.';}
+else if(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&!hasSavedExecutionResult){requestStatus.textContent='Incident này chưa lưu được kết quả thực thi; không thể phân tích lại an toàn. Command cũ vẫn bị khóa.';}else if(proposalAlreadyExecuted&&ai.followupStatus==='failed'&&!ai.lastExecutionResult){requestStatus.textContent='Bản cũ chỉ còn tóm tắt thực thi đã rút gọn; AI sẽ phân tích dựa trên phần dữ liệu còn lại.';}
 let retryRequestId=typeof ai.lastExecutionRequestId==='string'?ai.lastExecutionRequestId:'';
 retryButton.addEventListener('click',async()=>{
 if(retryButton.disabled||!retryRequestId)return;
