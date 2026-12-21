@@ -68,6 +68,24 @@ const rememberedAction=state.incidentActionState.get(actionKey);
 const proposalAlreadyExecuted=typeof ai.lastExecutedScript==='string'&&ai.lastExecutedScript===ai.proposedScript;
 if(proposalAlreadyExecuted){requestButton.disabled=true;requestButton.textContent='Command đã chạy · không chạy lại';requestStatus.textContent=ai.followupStatus==='failed'?'AI chưa tạo được phương án tiếp theo: '+String(ai.followupError||'Lỗi không xác định')+'. Command cũ đã bị khóa để tránh chạy lại.':ai.followupStatus==='running'?'AI đang phân tích kết quả thực thi.':'Command này đã được thực thi.';}
 const executionOutput=document.createElement('pre');executionOutput.className='incident-execution-output';executionOutput.hidden=true;
+const retryButton=document.createElement('button');retryButton.type='button';retryButton.className='button secondary incident-retry-button';retryButton.textContent='Yêu cầu AI phân tích lại';retryButton.hidden=!(proposalAlreadyExecuted&&ai.followupStatus==='failed');
+let retryRequestId=typeof ai.lastExecutionRequestId==='string'?ai.lastExecutionRequestId:'';
+retryButton.addEventListener('click',async()=>{
+if(retryButton.disabled||!retryRequestId)return;
+retryButton.disabled=true;
+requestStatus.textContent='AI đang phân tích lại kết quả lệnh đã chạy…';
+try{
+const token=await getAccessToken();if(!token)throw new Error('Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại.');
+const response=await fetch('/agent/remediation/followup/retry',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({incident_id:incident.incidentId,request_id:retryRequestId}),cache:'no-store',credentials:'same-origin',redirect:'error'});
+const next=await response.json().catch(()=>({}));
+if(!response.ok)throw new Error(String(next.error||'AI follow-up retry HTTP '+response.status));
+requestStatus.textContent=next.status==='proposal_ready'?'AI đã tạo phương án mới. Đang cập nhật incident…':'Incident đã được giải quyết.';
+await refresh();
+}catch(error){
+retryButton.disabled=false;
+requestStatus.textContent='AI chưa tạo được phương án: '+errorText(error);
+}
+});
 const applyRememberedAction=()=>{
 const saved=state.incidentActionState.get(actionKey);
 if(!saved)return;
@@ -103,6 +121,7 @@ const response=await fetch('/dashboard/api/remediation/approve',{method:'POST',h
 const execution=await response.json().catch(()=>({}));
 if(!response.ok)throw new Error(String(execution.error||'HTTP '+response.status));
 executed=true;
+retryRequestId=String(execution.requestId||result.requestId||'');
 requestButton.classList.remove('is-running');
 requestButton.disabled=true;
 const executionOk=execution.status==='completed'&&execution.exitCode===0;
@@ -123,9 +142,10 @@ await refresh();
 }catch(error){
 const failureText='Không hoàn tất được luồng thực thi: '+errorText(error);
 saveActionState({disabled:executed,running:false,locked:executed,buttonText:executed?'Lệnh đã chạy · bước tiếp theo chưa hoàn tất':'Thử lại bước thực thi',statusText:failureText});
+if(executed){retryButton.hidden=false;retryButton.disabled=false;}
 }
 });
-proposal.append(proposalTitle,code,requestButton,requestStatus,executionOutput);row.append(proposal);
+proposal.append(proposalTitle,code,requestButton,requestStatus,executionOutput,retryButton);row.append(proposal);
 }
 }else if(ai&&ai.status==='failed'){
 const note=document.createElement('small');note.className='incident-ai-error';
