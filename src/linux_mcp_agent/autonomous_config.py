@@ -6,12 +6,16 @@ an API key. Hosted credentials remain in the existing AES-GCM credential vault.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
 import stat
 import tempfile
+import threading
 import time
+from collections.abc import Generator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -30,6 +34,8 @@ class AutoAnalysisConfigStore:
 
     def __init__(self, path: Path) -> None:
         self.path = path
+        self.lock_path = path.with_name(path.name + ".lock")
+        self._thread_lock = threading.RLock()
 
     def _ensure_parent(self) -> None:
         try:
@@ -43,6 +49,32 @@ class AutoAnalysisConfigStore:
                 os.chmod(self.path.parent, 0o700)
         except OSError as exc:
             raise AutoAnalysisConfigError("Automatic-analysis storage is unavailable.") from exc
+
+    @contextmanager
+    def _locked(self) -> Generator[None]:
+        with self._thread_lock:
+            self._ensure_parent()
+            descriptor = -1
+            try:
+                descriptor = os.open(
+                    self.lock_path,
+                    os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0),
+                    0o600,
+                )
+                metadata = os.fstat(descriptor)
+                if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != os.geteuid():
+                    raise AutoAnalysisConfigError("Automatic-analysis lock file is unsafe.")
+                os.fchmod(descriptor, 0o600)
+                fcntl.flock(descriptor, fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(descriptor, fcntl.LOCK_UN)
+            except OSError as exc:
+                raise AutoAnalysisConfigError("Automatic-analysis configuration is locked or unavailable.") from exc
+            finally:
+                if descriptor >= 0:
+                    os.close(descriptor)
 
     @staticmethod
     def _validate(value: object) -> dict[str, Any]:
@@ -92,6 +124,10 @@ class AutoAnalysisConfigStore:
         return result
 
     def load(self) -> dict[str, Any] | None:
+        with self._locked():
+            return self._load_unlocked()
+
+    def _load_unlocked(self) -> dict[str, Any] | None:
         self._ensure_parent()
         try:
             metadata = self.path.lstat()
@@ -169,21 +205,30 @@ class AutoAnalysisConfigStore:
         if base_url is not None:
             value["base_url"] = base_url
         validated = self._validate(value)
-        existing = self.load()
-        if existing is not None and existing["subject"] != subject:
-            raise AutoAnalysisConfigError(
-                "Automatic incident analysis is already managed by another Keycloak account. Disable it with that account first."
-            )
-        self._write(validated)
+        with self._locked():
+            existing = self._load_unlocked()
+            if existing is not None and existing["subject"] != subject:
+                raise AutoAnalysisConfigError(
+                    "Automatic incident analysis is already managed by another Keycloak account. Disable it with that account first."
+                )
+            self._write(validated)
         return validated
 
     def disable(self, subject: str) -> bool:
-        existing = self.load()
-        if existing is None:
-            return False
-        if existing["subject"] != subject:
-            raise AutoAnalysisConfigError(
-                "Only the Keycloak account that enabled automatic analysis can disable it."
+        with self._locked():
+            existing = self._load_unlocked()
+            if existing is None:
+                return False
+            if existing["subject"] != subject:
+                raise AutoAnalysisConfigError(
+                    "Only the Keycloak account that enabled automatic analysis can disable it."
+                )
+            self.path.unlink(missing_ok=True)
+            directory_fd = os.open(
+                self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
             )
-        self.path.unlink(missing_ok=True)
-        return True
+            try:
+                os.fsync(directory_fd)
+            finally:
+                os.close(directory_fd)
+            return True
