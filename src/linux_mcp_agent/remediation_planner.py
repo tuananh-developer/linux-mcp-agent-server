@@ -66,7 +66,21 @@ def build_remediation_plan(
         mount_point = evidence.get("mountPoint")
         diagnosis = "A configured filesystem crossed its disk-usage threshold."
         confidence = "high"
-        if allowed_log_cleanup_dirs:
+        cleanup_directory = next(
+            (
+                directory
+                for directory in allowed_log_cleanup_dirs
+                if isinstance(mount_point, str)
+                and mount_point
+                and (
+                    mount_point == "/"
+                    or directory == mount_point
+                    or directory.startswith(mount_point.rstrip("/") + "/")
+                )
+            ),
+            None,
+        )
+        if cleanup_directory is not None:
             recommendations.append(
                 {
                     "id": "preview_allowlisted_rotated_logs",
@@ -75,13 +89,13 @@ def build_remediation_plan(
                     "requiresApproval": False,
                     "tool": "preview_rotated_log_cleanup",
                     "arguments": {
-                        "directory": allowed_log_cleanup_dirs[0],
+                        "directory": cleanup_directory,
                         "older_than_days": log_cleanup_min_age_days,
                     },
                     "reason": (
-                        "This is read-only and reports eligible rotated log files. "
-                        "It does not delete anything; any cleanup needs explicit user intent "
-                        "and a separate administrator approval."
+                        "This directory is on the affected filesystem. The preview is read-only "
+                        "and reports eligible rotated log files. It does not delete anything; "
+                        "any cleanup needs explicit user intent and a separate administrator approval."
                     ),
                 }
             )
