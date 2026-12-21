@@ -279,9 +279,9 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
         ))
         print("Shell execution: " + result["status"] + " (exit=" + str(result["exitCode"]) + ")")
         if result["stdout"]:
-            print("--- stdout ---\\n" + result["stdout"])
+            print("--- stdout ---\n" + result["stdout"])
         if result["stderr"]:
-            print("--- stderr ---\\n" + result["stderr"], file=sys.stderr)
+            print("--- stderr ---\n" + result["stderr"], file=sys.stderr)
         return 0 if result["status"] == "completed" else 1
 
     if action == "cleanup_rotated_logs":
