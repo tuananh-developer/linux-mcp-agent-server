@@ -327,7 +327,6 @@ def _sanitize_execution_output(value: object) -> str:
     return bounded[:5000]
 
 
-
 def _parse_remediation_followup(
     answer: str, previous_script: str
 ) -> tuple[str, str]:
