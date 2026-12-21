@@ -380,9 +380,37 @@ async def analyze_remediation_execution(
         allowed_log_cleanup_dirs=settings.allowed_log_cleanup_dirs,
         log_cleanup_min_age_days=settings.log_cleanup_min_age_days,
     )
+    now = datetime.now(UTC).isoformat(timespec="seconds")
+    summary = f"status={status}; exitCode={exit_code}; stdout={stdout}; stderr={stderr}"[:1200]
+    attempts = current.get("attempts", 1)
+    if type(attempts) is not int or not 1 <= attempts <= 3:
+        attempts = 1
+
+    # Persist that this exact proposal has already run before calling the AI.
+    # A refresh or provider failure must not make the old command clickable again.
+    consumed_payload: dict[str, Any] = {
+        "status": "complete",
+        "provider": str(config.get("provider", "unknown")),
+        "model": str(config.get("model", "unknown")),
+        "analysis": str(current.get("analysis", "Đang phân tích kết quả thực thi."))[:_MAX_INCIDENT_SUMMARY_CHARS],
+        "analyzedAt": now,
+        "attempts": attempts,
+        "proposedScript": previous_script,
+        "proposalKind": current.get("proposalKind", "ai"),
+        "remediationIteration": iteration + 1,
+        "lastExecutionRequestId": request_id,
+        "lastExecutedScript": previous_script,
+        "lastExecutionStatus": status,
+        "lastExecutionExitCode": exit_code,
+        "lastExecutionAt": now,
+        "lastExecutionSummary": summary,
+        "followupStatus": "running",
+    }
+    await asyncio.to_thread(store.update_auto_analysis, incident_id, consumed_payload)
+
     prompt_context = {
         "incident": json.loads(_incident_context(incident, plan)),
-        "previousCommand": previous_script,
+        "previousCommand": _sanitize_execution_output(previous_script),
         "previousProposalKind": current.get("proposalKind", "ai"),
         "executionResult": result_context,
     }
@@ -400,63 +428,66 @@ async def analyze_remediation_execution(
         "Keep the Vietnamese explanation concise and actionable. Context JSON: "
         + json.dumps(prompt_context, ensure_ascii=False, separators=(",", ":"))
     )
-    gateway = ProviderGateway(_provider_settings(config))
-    result = await gateway.chat([{"role": "user", "content": prompt}], [])
-    message = result.get("message")
-    if not isinstance(message, dict) or message.get("role") != "assistant":
-        raise RuntimeError("AI provider returned an invalid remediation follow-up.")
-    if message.get("tool_calls"):
-        raise RuntimeError("AI attempted a tool call during remediation follow-up.")
-    answer = message.get("content")
-    if not isinstance(answer, str) or not answer.strip() or _contains_tool_call_markup(answer):
-        raise RuntimeError("AI returned an empty or invalid remediation follow-up.")
-    answer = answer.strip()
-    fence_pattern = re.escape(chr(96) * 3)
-    blocks = re.findall(
-        fence_pattern + r"(?:bash|sh)\s*\n(.*?)" + fence_pattern,
-        answer,
-        flags=re.IGNORECASE | re.DOTALL,
-    )
-    if len(blocks) != 1:
-        raise RuntimeError("AI did not provide exactly one next command/script.")
-    next_script = blocks[0].strip()
-    if (
-        not next_script
-        or len(next_script.encode("utf-8")) > 12_000
-        or "\x00" in next_script
-        or any(ord(character) < 32 and character not in "\n\t" for character in next_script)
-    ):
-        raise RuntimeError("AI returned an invalid next command/script.")
-    answer = re.sub(
-        fence_pattern + r"(?:bash|sh)\s*\n.*?" + fence_pattern,
-        "",
-        answer,
-        count=1,
-        flags=re.IGNORECASE | re.DOTALL,
-    ).strip()
-    answer = answer[:_MAX_INCIDENT_SUMMARY_CHARS]
-    attempts = current.get("attempts", 1)
-    if type(attempts) is not int or not 1 <= attempts <= 3:
-        attempts = 1
-    now = datetime.now(UTC).isoformat(timespec="seconds")
-    summary = f"status={status}; exitCode={exit_code}; stdout={stdout}; stderr={stderr}"[:1200]
-    payload = {
-        "status": "complete",
-        "provider": str(config.get("provider", "unknown")),
-        "model": str(config.get("model", "unknown")),
+
+    try:
+        gateway = ProviderGateway(_provider_settings(config))
+        result = await gateway.chat([{"role": "user", "content": prompt}], [])
+        message = result.get("message")
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            raise RuntimeError("AI provider returned an invalid remediation follow-up.")
+        if message.get("tool_calls"):
+            raise RuntimeError("AI attempted a tool call during remediation follow-up.")
+        answer = message.get("content")
+        if not isinstance(answer, str) or not answer.strip() or _contains_tool_call_markup(answer):
+            raise RuntimeError("AI returned an empty or invalid remediation follow-up.")
+        answer = answer.strip()
+        fence_pattern = re.escape(chr(96) * 3)
+        blocks = re.findall(
+            fence_pattern + r"(?:bash|sh)\s*\n(.*?)" + fence_pattern,
+            answer,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if len(blocks) != 1:
+            raise RuntimeError("AI did not provide exactly one next command/script.")
+        next_script = blocks[0].strip()
+        if (
+            not next_script
+            or len(next_script.encode("utf-8")) > 12_000
+            or "\x00" in next_script
+            or any(ord(character) < 32 and character not in "\n\t" for character in next_script)
+        ):
+            raise RuntimeError("AI returned an invalid next command/script.")
+        if next_script == previous_script:
+            raise RuntimeError("AI repeated the command that has already been executed.")
+        answer = re.sub(
+            fence_pattern + r"(?:bash|sh)\s*\n.*?" + fence_pattern,
+            "",
+            answer,
+            count=1,
+            flags=re.IGNORECASE | re.DOTALL,
+        ).strip()
+        answer = answer[:_MAX_INCIDENT_SUMMARY_CHARS]
+    except Exception as exc:
+        failed_payload = {
+            **consumed_payload,
+            "followupStatus": "failed",
+            "followupError": str(exc).replace("\n", " ")[:400],
+        }
+        try:
+            await asyncio.to_thread(store.update_auto_analysis, incident_id, failed_payload)
+        except Exception:
+            logger.exception("Could not persist failed remediation follow-up state")
+        raise
+
+    ready_payload = {
+        **consumed_payload,
         "analysis": answer or "AI đã phân tích kết quả thực thi và đề xuất bước tiếp theo.",
-        "analyzedAt": now,
-        "attempts": attempts,
+        "analyzedAt": datetime.now(UTC).isoformat(timespec="seconds"),
         "proposedScript": next_script,
         "proposalKind": "ai",
-        "remediationIteration": iteration + 1,
-        "lastExecutionRequestId": request_id,
-        "lastExecutionStatus": status,
-        "lastExecutionExitCode": exit_code,
-        "lastExecutionAt": now,
-        "lastExecutionSummary": summary,
+        "followupStatus": "ready",
     }
-    await asyncio.to_thread(store.update_auto_analysis, incident_id, payload)
+    await asyncio.to_thread(store.update_auto_analysis, incident_id, ready_payload)
     logger.info(
         "AI proposed remediation follow-up %s for incident %s after request %s",
         iteration + 1,

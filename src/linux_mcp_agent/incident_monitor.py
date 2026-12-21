@@ -314,6 +314,25 @@ class IncidentStore:
                 if type(remediation_iteration) is not int or not 1 <= remediation_iteration <= 6:
                     raise ValueError("Invalid remediation iteration")
                 safe["remediationIteration"] = remediation_iteration
+            last_executed_script = analysis.get("lastExecutedScript")
+            if last_executed_script is not None:
+                if (
+                    not isinstance(last_executed_script, str)
+                    or not last_executed_script.strip()
+                    or len(last_executed_script.encode("utf-8")) > 12_000
+                ):
+                    raise ValueError("Invalid last executed shell script")
+                safe["lastExecutedScript"] = last_executed_script
+            followup_status = analysis.get("followupStatus")
+            if followup_status is not None:
+                if followup_status not in {"running", "failed", "ready"}:
+                    raise ValueError("Invalid remediation follow-up status")
+                safe["followupStatus"] = followup_status
+            followup_error = analysis.get("followupError")
+            if followup_error is not None:
+                if not isinstance(followup_error, str) or len(followup_error) > 400:
+                    raise ValueError("Invalid remediation follow-up error")
+                safe["followupError"] = followup_error
             last_request_id = analysis.get("lastExecutionRequestId")
             if last_request_id is not None:
                 if not isinstance(last_request_id, str) or not _INCIDENT_ID_RE.fullmatch(last_request_id):

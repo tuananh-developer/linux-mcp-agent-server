@@ -51,8 +51,11 @@ const proposalTitle=document.createElement('summary');proposalTitle.textContent=
 const code=document.createElement('pre');code.textContent=ai.proposedScript;code.style.whiteSpace='pre-wrap';code.style.overflowX='auto';
 const requestButton=document.createElement('button');requestButton.type='button';requestButton.className='button primary incident-execute-button';requestButton.textContent=ai.proposalKind==='diagnostic'?'Duyệt và chạy command chẩn đoán':'Duyệt và thực thi bằng quyền root';
 const requestStatus=document.createElement('small');requestStatus.className='incident-execution-status';
+const proposalAlreadyExecuted=typeof ai.lastExecutedScript==='string'&&ai.lastExecutedScript===ai.proposedScript;
+if(proposalAlreadyExecuted){requestButton.disabled=true;requestButton.textContent='Command đã chạy · không chạy lại';requestStatus.textContent=ai.followupStatus==='failed'?'AI chưa tạo được phương án tiếp theo: '+String(ai.followupError||'Lỗi không xác định')+'. Command cũ đã bị khóa để tránh chạy lại.':ai.followupStatus==='running'?'AI đang phân tích kết quả thực thi.':'Command này đã được thực thi.';}
 const executionOutput=document.createElement('pre');executionOutput.className='incident-execution-output';executionOutput.hidden=true;
 requestButton.addEventListener('click',async()=>{
+if(proposalAlreadyExecuted)return;
 if(!window.confirm('Xác nhận chạy chính xác nội dung command/script đang hiển thị bằng quyền root? Hãy đọc toàn bộ lệnh trước khi tiếp tục. Lệnh có thể thay đổi hoặc phá hỏng hệ thống.'))return;
 let executed=false;
 const busy=(label)=>{requestButton.disabled=true;requestButton.classList.add('is-running');requestButton.textContent=label;requestStatus.textContent=label;};
