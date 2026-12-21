@@ -45,6 +45,21 @@ const details=document.createElement('details');details.className='incident-ai';
 const summary=document.createElement('summary');summary.textContent='AI tự động phân tích · '+String(ai.provider||'AI')+' / '+String(ai.model||'');
 const analysis=document.createElement('p');analysis.textContent=ai.analysis;
 details.append(summary,analysis);row.append(details);
+if(typeof ai.proposedScript==='string'&&ai.proposedScript.trim()){
+const proposal=document.createElement('details');proposal.className='incident-ai';
+const proposalTitle=document.createElement('summary');proposalTitle.textContent='Đề xuất sửa lỗi bằng shell · chưa thực thi';
+const code=document.createElement('pre');code.textContent=ai.proposedScript;code.style.whiteSpace='pre-wrap';code.style.overflowX='auto';
+const requestButton=document.createElement('button');requestButton.type='button';requestButton.textContent='Tạo yêu cầu thực thi (cần root duyệt)';
+const requestStatus=document.createElement('small');
+requestButton.addEventListener('click',async()=>{
+requestButton.disabled=true;requestStatus.textContent='Đang tạo yêu cầu…';
+try{
+const result=await client.callTool('request_shell_remediation',{script:ai.proposedScript,reason:'AI đề xuất sửa sự cố: '+String(incident.title||incident.category||'Linux incident').slice(0,300)});
+requestStatus.textContent='Đã tạo yêu cầu '+String(result.requestId||'')+'. Chưa chạy lệnh. Trên máy chủ, root cần xem bằng: sudo /opt/linux-mcp-agent-server/scripts/remediation-admin.py list rồi duyệt đúng SHA-256.';
+}catch(error){requestStatus.textContent='Không tạo được yêu cầu: '+errorText(error);requestButton.disabled=false;}
+});
+proposal.append(proposalTitle,code,requestButton,requestStatus);row.append(proposal);
+}
 }else if(ai&&ai.status==='failed'){
 const note=document.createElement('small');note.className='incident-ai-error';
 note.textContent='AI chưa phân tích được · '+String(ai.error||'đang chờ lần thử lại');
