@@ -10,6 +10,7 @@ import json
 import os
 import pwd
 import stat
+import subprocess
 import sys
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -33,6 +34,7 @@ from linux_mcp_agent.remediation_actions import (
     start_service_and_verify,
 )
 from linux_mcp_agent.shell_remediation import execute_approved_shell, load_shell_request
+from linux_mcp_agent.privileged_approval import require_approved_keycloak_token
 
 POLICY_FILE = Path("/etc/linux-mcp-agent/remediation-policy.json")
 REQUESTS_DIR = Path("/var/lib/linux-mcp-agent/remediation/requests")
@@ -336,9 +338,11 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
 
 
 def approve_shell_request_noninteractive(
-    request_id: str, expected_sha256: str, policy: Any, service_uid: int
+    request_id: str, expected_sha256: str, policy: Any, service_uid: int,
+    approval_token: str,
 ) -> int:
-    """Execute one exact shell proposal after an authenticated Dashboard approval."""
+    """Validate the operator token, then delegate execution to the host systemd manager."""
+    require_approved_keycloak_token(approval_token)
     if len(expected_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in expected_sha256):
         raise RemediationError("Invalid shell proposal SHA-256")
     request = load_any_request(request_id, policy, service_uid)
@@ -346,6 +350,51 @@ def approve_shell_request_noninteractive(
         raise RemediationError("This approval endpoint only accepts shell-script proposals")
     if not hmac.compare_digest(request["scriptSha256"], expected_sha256):
         raise RemediationError("The approved SHA-256 does not match the stored script")
+
+    command = [
+        "/usr/bin/systemd-run", "--quiet", "--wait", "--pipe", "--collect",
+        "--property=Type=oneshot", "--property=TimeoutStartSec=150s",
+        sys.executable, str(Path(__file__).resolve()), "execute-shell",
+        request_id, expected_sha256,
+    ]
+    try:
+        completed = subprocess.run(
+            command, capture_output=True, check=False, shell=False, text=True,
+            timeout=165,
+            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
+        )
+    except subprocess.TimeoutExpired:
+        raise RemediationError("The host remediation unit timed out; inspect systemd and the remediation audit log.") from None
+    except OSError:
+        raise RemediationError("Could not start the host-level remediation unit via systemd-run.") from None
+    if completed.returncode != 0:
+        detail = completed.stderr.strip()[:500] or "The host remediation unit failed."
+        print(json.dumps({
+            "requestId": request_id, "scriptSha256": expected_sha256,
+            "status": "execution_failed", "exitCode": None,
+            "stdout": completed.stdout[-12_000:], "stderr": detail,
+        }, ensure_ascii=False))
+        return 1
+    output = completed.stdout.strip()
+    try:
+        result = json.loads(output)
+    except json.JSONDecodeError:
+        raise RemediationError("The host remediation unit returned invalid structured output") from None
+    print(json.dumps(result, ensure_ascii=False))
+    return 0 if isinstance(result, dict) and result.get("status") == "completed" else 1
+
+
+def execute_shell_request(
+    request_id: str, expected_sha256: str, policy: Any, service_uid: int
+) -> int:
+    """Host-level transient unit claims and executes one exact validated proposal."""
+    if len(expected_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in expected_sha256):
+        raise RemediationError("Invalid shell proposal SHA-256")
+    request = load_any_request(request_id, policy, service_uid)
+    if request.get("action") != "run_shell_script":
+        raise RemediationError("This request is not a shell-script proposal")
+    if not hmac.compare_digest(request["scriptSha256"], expected_sha256):
+        raise RemediationError("The shell script hash changed before execution")
     target = "sha256:" + request["scriptSha256"]
     claim_request(request_id, "approval_started")
     append_audit(audit_record(request_id, "run_shell_script", target, "approval_started"))
@@ -388,6 +437,9 @@ def main() -> int:
     approve_shell = commands.add_parser("approve-shell", help="Execute one exact script approved in the Dashboard")
     approve_shell.add_argument("request_id")
     approve_shell.add_argument("sha256")
+    execute_shell = commands.add_parser("execute-shell", help=argparse.SUPPRESS)
+    execute_shell.add_argument("request_id")
+    execute_shell.add_argument("sha256")
     reject = commands.add_parser("reject", help="Reject one pending recovery proposal")
     reject.add_argument("request_id")
     args = parser.parse_args()
@@ -400,7 +452,12 @@ def main() -> int:
         if args.command == "approve":
             return approve_request(args.request_id, policy, service_uid)
         if args.command == "approve-shell":
-            return approve_shell_request_noninteractive(args.request_id, args.sha256, policy, service_uid)
+            approval_token = sys.stdin.read(8193)
+            if len(approval_token) > 8192:
+                raise RemediationError("Approval token exceeds the allowed size")
+            return approve_shell_request_noninteractive(args.request_id, args.sha256, policy, service_uid, approval_token.strip())
+        if args.command == "execute-shell":
+            return execute_shell_request(args.request_id, args.sha256, policy, service_uid)
         if args.command == "reject":
             return reject_request(args.request_id, policy, service_uid)
         parser.error("Unknown command")
