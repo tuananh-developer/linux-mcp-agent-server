@@ -19,8 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from linux_mcp_agent.remediation import (
     RemediationError,
-    load_remediation_policy,
     is_valid_request_id,
+    load_remediation_policy,
     load_service_restart_request,
     restart_service_and_verify,
 )
