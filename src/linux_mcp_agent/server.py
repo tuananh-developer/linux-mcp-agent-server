@@ -360,10 +360,19 @@ def build_asgi_app(settings: Settings) -> Starlette:
             return JSONResponse({"error": "Keycloak token is inactive or invalid."}, status_code=401)
         if verified_token.subject not in settings.remediation_approver_subjects:
             return JSONResponse({"error": "This Keycloak account is not an approved shell operator."}, status_code=403)
-        try:
-            body = await request.body()
+        content_length = request.headers.get("content-length")
+        if content_length is not None:
+            try:
+                if int(content_length) > 4096:
+                    return JSONResponse({"error": "Approval request is too large."}, status_code=413)
+            except ValueError:
+                return JSONResponse({"error": "Invalid Content-Length header."}, status_code=400)
+        body = bytearray()
+        async for chunk in request.stream():
+            body.extend(chunk)
             if len(body) > 4096:
                 return JSONResponse({"error": "Approval request is too large."}, status_code=413)
+        try:
             payload = json.loads(body)
         except (json.JSONDecodeError, UnicodeDecodeError):
             return JSONResponse({"error": "Approval request must contain valid JSON."}, status_code=400)
