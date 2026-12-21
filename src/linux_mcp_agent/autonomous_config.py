@@ -51,7 +51,7 @@ class AutoAnalysisConfigStore:
             raise AutoAnalysisConfigError("Automatic-analysis storage is unavailable.") from exc
 
     @contextmanager
-    def _locked(self) -> Generator[None, None, None]:
+    def _locked(self) -> Generator[None]:
         with self._thread_lock:
             self._ensure_parent()
             descriptor = -1
