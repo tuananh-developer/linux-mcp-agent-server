@@ -238,7 +238,7 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             raise ToolError("Invalid shell remediation SHA-256")
         command = [
             "/usr/bin/sudo", "-n",
-            "/usr/bin/python3",
+            "/opt/linux-mcp-agent-server/.venv/bin/python",
             "/opt/linux-mcp-agent-server/scripts/remediation-admin.py",
             "approve-shell", request_id, script_sha256,
         ]
@@ -246,11 +246,12 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             completed = await asyncio.to_thread(
                 subprocess.run,
                 command,
+                input=token.token,
                 capture_output=True,
                 check=False,
                 shell=False,
                 text=True,
-                timeout=150,
+                timeout=170,
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
             )
         except subprocess.TimeoutExpired:
