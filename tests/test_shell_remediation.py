@@ -19,7 +19,7 @@ def test_shell_request_is_proposal_only_and_hash_bound(tmp_path: Path) -> None:
     )
     assert result["status"] == "pending_approval"
     assert result["executionPerformed"] is False
-    assert result["scriptSha256"] == shell._script_digest(result["script"])
+    assert result["scriptSha256"] == shell.shell_script_digest(result["script"])
     loaded = shell.load_shell_request(
         result["requestId"], tmp_path / "requests",
         expected_owner_uid=os.geteuid(), ttl_seconds=300,
