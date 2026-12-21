@@ -66,3 +66,40 @@ def test_resolved_incident_does_not_offer_mutating_action() -> None:
     )
     assert plan["recommendations"][0]["id"] == "verify_recovery"
     assert plan["recommendations"][0]["requiresApproval"] is False
+
+
+def test_disk_plan_offers_read_only_preview_for_allowlisted_log_directory() -> None:
+    plan = build_remediation_plan(
+        {
+            "incidentId": "d" * 32,
+            "status": "active",
+            "category": "disk_threshold",
+            "evidence": {"mountPoint": "/var"},
+        },
+        allowed_log_cleanup_dirs=("/var/log/demo-app",),
+        log_cleanup_min_age_days=45,
+    )
+    recommendation = plan["recommendations"][0]
+    assert recommendation["tool"] == "preview_rotated_log_cleanup"
+    assert recommendation["arguments"] == {
+        "directory": "/var/log/demo-app",
+        "older_than_days": 45,
+    }
+    assert recommendation["requiresApproval"] is False
+    assert plan["executionPerformed"] is False
+
+
+def test_unavailable_service_prefers_explicitly_allowlisted_start() -> None:
+    plan = build_remediation_plan(
+        {
+            "incidentId": "e" * 32,
+            "status": "active",
+            "category": "service_unavailable",
+            "evidence": {"unit": "demo.service"},
+        },
+        allowed_restart_units=("demo.service",),
+        allowed_start_units=("demo.service",),
+    )
+    recommendation = plan["recommendations"][0]
+    assert recommendation["tool"] == "request_service_start"
+    assert recommendation["requiresApproval"] is True
