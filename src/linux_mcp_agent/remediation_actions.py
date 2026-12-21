@@ -17,13 +17,13 @@ from pathlib import Path
 from typing import Any, cast
 
 from linux_mcp_agent.remediation import (
-    _REQUEST_ID_RE,
     MAX_PENDING_REQUESTS,
     RemediationError,
-    _ensure_private_request_directory,
-    _prune_expired_requests,
-    _safe_text,
-    _validate_unit,
+    ensure_private_request_directory,
+    is_safe_remediation_text,
+    is_valid_request_id,
+    prune_expired_requests,
+    validate_systemd_service_unit,
 )
 
 _MAX_REQUEST_BYTES = 16_384
@@ -34,13 +34,13 @@ _MAX_REASON_LENGTH = 500
 def _validate_reason(reason: object) -> str:
     if not isinstance(reason, str) or not 8 <= len(reason.strip()) <= _MAX_REASON_LENGTH:
         raise RemediationError("reason must contain 8-500 printable characters")
-    if not _safe_text(reason):
+    if not is_safe_remediation_text(reason):
         raise RemediationError("reason must contain printable characters only")
     return reason.strip()
 
 
 def _validate_requester(requested_by: object) -> str:
-    if not isinstance(requested_by, str) or len(requested_by) > 255 or not _safe_text(requested_by):
+    if not isinstance(requested_by, str) or len(requested_by) > 255 or not is_safe_remediation_text(requested_by):
         raise RemediationError("The requester identity is invalid")
     return requested_by or "unknown"
 
@@ -53,9 +53,9 @@ def _write_pending_request(
 ) -> dict[str, Any]:
     if type(ttl_seconds) is not int or not 60 <= ttl_seconds <= 1800:
         raise RemediationError("The request lifetime must be between 60 and 1800 seconds")
-    _ensure_private_request_directory(requests_dir)
+    ensure_private_request_directory(requests_dir)
     created = datetime.now(UTC)
-    _prune_expired_requests(requests_dir, now=created)
+    prune_expired_requests(requests_dir, now=created)
     if len(list(requests_dir.glob("*.json"))) >= MAX_PENDING_REQUESTS:
         raise RemediationError("The pending remediation queue is full; ask an administrator to review it")
 
@@ -110,7 +110,7 @@ def create_service_start_request(
     requested_by: str = "unknown",
 ) -> dict[str, Any]:
     """Create a pending start request; this function never invokes systemctl."""
-    validated_unit = _validate_unit(unit)
+    validated_unit = validate_systemd_service_unit(unit)
     if validated_unit not in allowed_units:
         raise RemediationError("The requested service is not in the administrator start allowlist")
     return _write_pending_request(
@@ -184,7 +184,7 @@ def _read_request(
     ttl_seconds: int,
     expected_keys: set[str],
 ) -> dict[str, Any]:
-    if not _REQUEST_ID_RE.fullmatch(request_id):
+    if not is_valid_request_id(request_id):
         raise RemediationError("Invalid remediation request ID")
     path = requests_dir / f"{request_id}.json"
     descriptor = -1
@@ -226,9 +226,9 @@ def _read_request(
         raise RemediationError("The remediation request identity or version is invalid")
     reason = payload.get("reason")
     requester = payload.get("requestedBy")
-    if not isinstance(reason, str) or not 8 <= len(reason) <= _MAX_REASON_LENGTH or not _safe_text(reason):
+    if not isinstance(reason, str) or not 8 <= len(reason) <= _MAX_REASON_LENGTH or not is_safe_remediation_text(reason):
         raise RemediationError("The remediation request reason is invalid")
-    if not isinstance(requester, str) or len(requester) > 255 or not _safe_text(requester):
+    if not isinstance(requester, str) or len(requester) > 255 or not is_safe_remediation_text(requester):
         raise RemediationError("The remediation requester identity is invalid")
     created_raw = payload.get("createdAt")
     expires_raw = payload.get("expiresAt")
@@ -271,7 +271,7 @@ def load_service_start_request(
     )
     if payload.get("action") != "start_service":
         raise RemediationError("The remediation request action is not a service-start request")
-    unit = _validate_unit(payload.get("unit"))
+    unit = validate_systemd_service_unit(payload.get("unit"))
     if unit not in allowed_units:
         raise RemediationError("The requested service is no longer in the administrator start allowlist")
     return payload
@@ -311,7 +311,7 @@ def start_service_and_verify(
     systemctl_path: str = "/usr/bin/systemctl",
 ) -> dict[str, Any]:
     """Start one exact approved unit and verify that systemd reports it active."""
-    validated_unit = _validate_unit(unit)
+    validated_unit = validate_systemd_service_unit(unit)
     if validated_unit not in allowed_units:
         raise RemediationError("The requested service is not in the administrator start allowlist")
     try:
