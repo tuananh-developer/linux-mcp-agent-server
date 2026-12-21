@@ -384,6 +384,7 @@ async def test_failed_approved_command_generates_next_proposal_without_executing
     assert saved["remediationIteration"] == 1
     assert saved["proposedScript"] == result["proposedScript"]
 
+
 @pytest.mark.asyncio
 async def test_malformed_followup_retries_and_can_be_reanalyzed_without_rerun(
     monkeypatch: pytest.MonkeyPatch,
@@ -518,6 +519,7 @@ async def test_malformed_followup_retries_and_can_be_reanalyzed_without_rerun(
     assert saved_after_retry["lastExecutionRequestId"] == "b" * 32
     assert saved_after_retry["lastExecutedScript"] == old_script
 
+
 @pytest.mark.asyncio
 async def test_failed_followup_retry_cannot_exceed_six_remediation_rounds(
     tmp_path: Path,
@@ -582,6 +584,7 @@ async def test_failed_followup_retry_cannot_exceed_six_remediation_rounds(
     assert saved["followupStatus"] == "failed"
     assert saved["lastExecutedScript"] == old_script
     assert saved["lastExecutionRequestId"] == request_id
+
 
 @pytest.mark.asyncio
 async def test_followup_provider_failure_keeps_execution_consumed(
