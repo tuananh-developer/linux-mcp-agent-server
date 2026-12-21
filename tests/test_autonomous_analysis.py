@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import stat
 from pathlib import Path
 from types import SimpleNamespace
@@ -424,14 +425,24 @@ async def test_followup_provider_failure_marks_old_command_consumed(
         cast(Any, classmethod(lambda _cls: FakeVault())),
     )
 
-    async def broken_chat(
-        _self: ProviderGateway,
-        _messages: list[dict[str, Any]],
-        _tools: list[dict[str, Any]],
-    ) -> dict[str, Any]:
-        raise RuntimeError("provider temporarily unavailable")
+    observed: dict[str, Any] = {"prompts": []}
 
-    monkeypatch.setattr(ProviderGateway, "chat", broken_chat)
+    async def malformed_chat(
+        _self: ProviderGateway,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        assert tools == []
+        observed["prompts"].append(messages[0]["content"])
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "The service still appears to be unavailable. I need more information.",
+                "tool_calls": [],
+            }
+        }
+
+    monkeypatch.setattr(ProviderGateway, "chat", malformed_chat)
     settings = cast(
         Settings,
         SimpleNamespace(
@@ -441,7 +452,7 @@ async def test_followup_provider_failure_marks_old_command_consumed(
             log_cleanup_min_age_days=30,
         ),
     )
-    with pytest.raises(RuntimeError, match="temporarily unavailable"):
+    with pytest.raises(RuntimeError, match="after 3 attempts"):
         await analyze_remediation_execution(
             settings,
             incidents,
@@ -461,5 +472,49 @@ async def test_followup_provider_failure_marks_old_command_consumed(
     assert saved["lastExecutedScript"] == old_script
     assert saved["lastExecutionRequestId"] == "b" * 32
     assert saved["followupStatus"] == "failed"
-    assert "temporarily unavailable" in saved["followupError"]
+    assert saved["followupAttempts"] == 3
+    assert "one JSON object" in saved["followupError"]
+    assert saved["lastExecutionResult"]["stderr"] == "service still failed"
+    assert len(observed["prompts"]) == 3
+    assert all("service still failed" in prompt for prompt in observed["prompts"])
+    assert "previous response was rejected" in observed["prompts"][1].lower()
+
+    async def recovered_chat(
+        _self: ProviderGateway,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        assert tools == []
+        observed["retry_prompt"] = messages[0]["content"]
+        return {
+            "message": {
+                "role": "assistant",
+                "content": json.dumps(
+                    {
+                        "analysis": "stderr xác nhận service vẫn lỗi; cần kiểm tra unit và journal.",
+                        "script": "systemctl status --no-pager --full demo.service",
+                    }
+                ),
+                "tool_calls": [],
+            }
+        }
+
+    monkeypatch.setattr(ProviderGateway, "chat", recovered_chat)
+    retried = await analyze_remediation_execution(
+        settings,
+        incidents,
+        incident_id,
+        {"requestId": "b" * 32},
+        automation,
+        retry_failed=True,
+    )
+    assert retried["status"] == "proposal_ready"
+    assert retried["generationAttempts"] == 1
+    assert retried["remediationIteration"] == 1
+    assert "service still failed" in observed["retry_prompt"]
+    saved_after_retry = incidents.get_incident(incident_id)["autoAnalysis"]
+    assert saved_after_retry["followupStatus"] == "ready"
+    assert saved_after_retry["proposedScript"] == "systemctl status --no-pager --full demo.service"
+    assert saved_after_retry["lastExecutionRequestId"] == "b" * 32
+    assert saved_after_retry["lastExecutedScript"] == old_script
 
