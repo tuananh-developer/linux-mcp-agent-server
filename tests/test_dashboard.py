@@ -92,7 +92,7 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         tools = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {},
         }))
-        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "get_active_incidents", "plan_incident_remediation"}
+        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "get_active_incidents", "plan_incident_remediation"}
         metrics = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "get_system_metrics", "arguments": {}},
