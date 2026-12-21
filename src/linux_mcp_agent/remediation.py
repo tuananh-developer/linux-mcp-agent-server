@@ -139,11 +139,16 @@ def load_remediation_policy(path: Path, *, require_root_owned: bool = False) -> 
             raise RemediationError("allowed_log_cleanup_dirs must contain absolute directory paths")
         directory_path = Path(raw_directory)
         if (
-            raw_directory == "/"
+            raw_directory == "/var/log"
+            or not raw_directory.startswith("/var/log/")
+            or raw_directory == "/var/log/journal"
+            or raw_directory.startswith("/var/log/journal/")
             or ".." in directory_path.parts
             or os.path.normpath(raw_directory) != raw_directory
         ):
-            raise RemediationError("allowed_log_cleanup_dirs must contain normalized, non-root paths")
+            raise RemediationError(
+                "allowed_log_cleanup_dirs must be exact normalized application directories below /var/log"
+            )
         if raw_directory in cleanup_dirs:
             raise RemediationError("allowed_log_cleanup_dirs must not contain duplicates")
         cleanup_dirs.append(raw_directory)
