@@ -146,6 +146,31 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
         )
         assert proposal.is_error is True
 
+        start_proposal = await client.call_tool(
+            "request_service_start",
+            {
+                "unit": "linux-mcp-agent-recovery-demo.service",
+                "reason": "The approved recovery demo should be started.",
+            },
+        )
+        assert start_proposal.is_error is True
+
+        cleanup_preview = await client.call_tool(
+            "preview_rotated_log_cleanup",
+            {"directory": "/var/log/demo-app", "older_than_days": 30},
+        )
+        assert cleanup_preview.is_error is True
+
+        cleanup_proposal = await client.call_tool(
+            "request_log_cleanup",
+            {
+                "directory": "/var/log/demo-app",
+                "older_than_days": 30,
+                "reason": "Remove old rotated logs after explicit review.",
+            },
+        )
+        assert cleanup_proposal.is_error is True
+
         summary = await client.read_resource("linux://system/summary")
         assert len(summary.contents) == 1
         summary_text = getattr(summary.contents[0], "text", None)
