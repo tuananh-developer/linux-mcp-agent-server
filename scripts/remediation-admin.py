@@ -89,7 +89,7 @@ def claim_request(request_id: str, outcome: str) -> None:
             {"requestId": request_id, "outcome": outcome, "claimedAt": datetime.now(UTC).isoformat()},
             stream,
         )
-        stream.write("\\n")
+        stream.write("\n")
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -111,7 +111,7 @@ def append_audit(record: dict[str, Any]) -> None:
         with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
             descriptor = -1
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-            stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\\n")
+            stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
             stream.flush()
             os.fsync(stream.fileno())
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
