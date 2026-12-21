@@ -1,0 +1,4 @@
+# Install as /etc/sudoers.d/linux-mcp-agent-remediation (mode 0440).
+# The MCP service may invoke only the dedicated non-interactive approval subcommand.
+# The helper validates request ownership, expiry, one-time state and the exact SHA-256.
+linux-mcp-agent ALL=(root) NOPASSWD: /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve-shell *
