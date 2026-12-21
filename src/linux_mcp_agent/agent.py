@@ -505,7 +505,15 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
                 not isinstance(current, dict)
                 or current.get("followupStatus") != "failed"
                 or current.get("lastExecutionRequestId") != request_id
-                or not isinstance(current.get("lastExecutionResult"), dict)
+                or not (
+                    isinstance(current.get("lastExecutionResult"), dict)
+                    or (
+                        isinstance(current.get("lastExecutionSummary"), str)
+                        and bool(current.get("lastExecutionSummary").strip())
+                        and current.get("lastExecutionStatus")
+                        in {"completed", "failed", "timed_out", "execution_failed"}
+                    )
+                )
             ):
                 return JSONResponse(
                     {"error": "No failed follow-up exists for this exact execution result."},
