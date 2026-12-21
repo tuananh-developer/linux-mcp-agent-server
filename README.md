@@ -67,6 +67,8 @@ The monitor runs in the MCP application's background lifecycle. By default it ch
 
 The dashboard displays active incidents. The AI assistant can inspect them with `get_active_incidents` and produce a bounded plan with `plan_incident_remediation`. Plans explain evidence, risk, verification and approval requirements. They do not issue shell commands or mutate the host. The monitor does not automatically read logs or attempt to monitor every service.
 
+An administrator can explicitly enable **Tự động dùng AI phân tích sự cố mới** in the assistant after saving a provider credential in the encrypted vault (or selecting local Ollama). A separate server-side worker analyzes each new incident without a chat prompt and saves a concise diagnosis for the dashboard. It sends bounded monitor telemetry and the deterministic plan only; it does not send journal logs, and it has no MCP tools. It processes incidents sequentially and retries provider failures a limited number of times. This feature is opt-in, deployment-wide and managed by the Keycloak account that enabled it. Hosted-provider usage may incur charges.
+
 ## Guarded service recovery
 
 The AI can create a pending restart proposal for a service that the administrator has explicitly allowlisted. The MCP process never executes service changes and never receives sudo or root privileges. A host administrator reviews and approves the exact request locally:
