@@ -111,6 +111,10 @@ Add the demo unit to both policy layers. In `/etc/linux-mcp-agent/server.env`, a
 {
   "version": 1,
   "allowed_restart_units": ["linux-mcp-agent-recovery-demo.service"],
+  "allowed_start_units": ["linux-mcp-agent-recovery-demo.service"],
+  "allowed_log_cleanup_dirs": [],
+  "log_cleanup_min_age_days": 30,
+  "max_log_cleanup_files": 100,
   "request_ttl_seconds": 300
 }
 ```
@@ -140,7 +144,28 @@ sudo /opt/linux-mcp-agent-server/.venv/bin/python \
 
 The CLI displays the exact unit, reason, requester and expiry. Approval requires typing `RESTART linux-mcp-agent-recovery-demo.service`. Use `reject REQUEST_ID` to reject a proposal. Requests expire after the configured TTL and cannot be processed twice. After approval, ask the AI to check the service again; it must use read-only diagnostics to verify the result.
 
-Audit records are written to `/var/log/linux-mcp-agent/remediation.jsonl`. The CLI requires root, validates the root-owned policy and service-owned request file, and invokes a fixed `systemctl restart UNIT` argument vector without a shell. It does not accept arbitrary commands.
+Audit records are written to `/var/log/linux-mcp-agent/remediation.jsonl`. The CLI requires root, validates the root-owned policy and service-owned request file, and invokes fixed `systemctl start UNIT` or `systemctl restart UNIT` argument vectors without a shell. It does not accept arbitrary commands.
+
+### Additional guarded recovery actions
+
+The same proposal queue supports two more bounded operations:
+
+- **Start an allowlisted service:** add the unit to both `ALLOWED_SYSTEMD_UNITS` and `allowed_start_units`. The AI may create a proposal only when the user explicitly asks. The administrator approves with `START UNIT`; the CLI verifies that systemd reports it active.
+- **Clean old rotated logs:** add one exact application directory below `/var/log` to `allowed_log_cleanup_dirs`. Do not use `/var/log` itself, `/var/log/journal`, or a broad parent directory. The directory must resolve without symlinks, be root-owned, and not be writable by group or others. The MCP tool `preview_rotated_log_cleanup` is read-only. It considers only direct-child regular files with rotated names such as `.log.1`, `.log.1.gz` or `.log-YYYYMMDD`; it never deletes an active `.log`, follows symlinks, or recurses into subdirectories.
+
+The policy values `log_cleanup_min_age_days` (default 30; minimum 7) and `max_log_cleanup_files` (default 100; maximum 500) bound the operation. An administrator can configure a directory like this:
+
+```json
+{
+  "allowed_log_cleanup_dirs": ["/var/log/my-application"],
+  "log_cleanup_min_age_days": 30,
+  "max_log_cleanup_files": 100
+}
+```
+
+The user must explicitly request cleanup after reviewing the preview. The root CLI prints eligible file names, count and total size, then requires the exact confirmation `CLEANUP /var/log/my-application OLDER_THAN 30 DAYS` (use the actual configured directory and requested age). It refuses a batch over the policy limit and records the number of removed files and bytes in the root-owned audit log. Cleanup is destructive and has no automatic rollback; keep application backups and log-retention policies. Process termination and arbitrary file deletion are intentionally not exposed.
+
+Older policy files remain valid. Missing `allowed_start_units` and `allowed_log_cleanup_dirs` fields default to empty, so the new capabilities remain disabled until an administrator configures them.
 
 Existing installations receive the empty default policy and admin directories through `scripts/upgrade.sh`. Recovery remains disabled until an administrator explicitly configures both allowlists.
 
