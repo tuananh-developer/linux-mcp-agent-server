@@ -29,7 +29,7 @@ _MAX_INCIDENT_SUMMARY_CHARS = 4000
 def _contains_tool_call_markup(value: str) -> bool:
     """Reject textual tool-call protocols emitted as plain assistant content."""
     return re.search(
-        r"<\\s*/?\\s*(?:tool_call|tool_calls|function_call)\\b",
+        r"<\s*/?\s*(?:tool_call|tool_calls|function_call)\b",
         value,
         flags=re.IGNORECASE,
     ) is not None
