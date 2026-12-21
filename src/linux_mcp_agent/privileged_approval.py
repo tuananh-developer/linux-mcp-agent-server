@@ -7,7 +7,7 @@ import os
 import shlex
 import stat
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import quote_plus, urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
 from linux_mcp_agent.auth_claims import validate_introspection_payload
@@ -79,9 +79,12 @@ def require_approved_keycloak_token(token: str) -> None:
     if not 1 <= len(token) <= 8192 or not token.isascii():
         raise RemediationError("A valid Keycloak access token is required for shell approval")
     config = _read_service_environment()
+    # OAuth 2.0 client_secret_basic form-encodes each component before Base64.
+    # Keep this identical to KeycloakIntrospectionVerifier in auth.py; client IDs
+    # may be URIs containing ':' and '/' (e.g. https://mcp.home.arpa/mcp).
     credentials = (
-        config["MCP_INTROSPECTION_CLIENT_ID"] + ":" +
-        config["MCP_INTROSPECTION_CLIENT_SECRET"]
+        f"{quote_plus(config['MCP_INTROSPECTION_CLIENT_ID'], safe='')}:"
+        f"{quote_plus(config['MCP_INTROSPECTION_CLIENT_SECRET'], safe='')}"
     ).encode("ascii")
     basic = base64.b64encode(credentials).decode("ascii")
     body = urlencode({"token": token, "token_type_hint": "access_token"}).encode("ascii")
