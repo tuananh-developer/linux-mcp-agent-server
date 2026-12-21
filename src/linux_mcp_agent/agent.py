@@ -19,13 +19,13 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
 from linux_mcp_agent.agent_shared import SYSTEM_PROMPT, AgentError, clean_messages
+from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
 from linux_mcp_agent.autonomous_analysis import analyze_remediation_execution
-from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
 from linux_mcp_agent.config import ConfigurationError, Settings
 from linux_mcp_agent.credential_vault import PROVIDERS, CredentialVault, CredentialVaultError
+from linux_mcp_agent.incident_monitor import IncidentStore
 
 
 @dataclass(frozen=True)
