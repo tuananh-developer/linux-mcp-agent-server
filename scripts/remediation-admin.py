@@ -270,8 +270,15 @@ def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
                 result["status"],
                 deletedFiles=result["deletedFiles"],
                 deletedBytes=result["deletedBytes"],
+                failedFiles=result["failedFiles"],
             )
         )
+        if result["status"] == "cleanup_partial":
+            print(
+                f"Cleanup was partial: deleted {result['deletedFiles']} files "
+                f"({result['deletedBytes']} bytes); {result['failedFiles']} item(s) need inspection."
+            )
+            return 1
         print(
             f"Cleanup completed: deleted {result['deletedFiles']} rotated log files "
             f"({result['deletedBytes']} bytes)."
