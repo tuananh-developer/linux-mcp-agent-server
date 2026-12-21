@@ -4,7 +4,7 @@ const REFRESH_INTERVAL_MS=5000;
 const HISTORY_LIMIT=60;
 const $=id=>document.getElementById(id);
 const requiredTools=['get_system_metrics','get_disk_usage','list_processes','read_allowed_log','get_network_stats','get_service_status','check_port','get_system_alerts','get_active_incidents'];
-const state={connected:false,connecting:false,busy:false,tools:[],history:[],networkSamples:new Map(),timer:null};
+const state={connected:false,connecting:false,busy:false,tools:[],history:[],networkSamples:new Map(),incidentDetailsOpen:new Map(),incidentRenderSignature:null,timer:null};
 const client=new McpClient('/mcp',event=>{if(event.ok)$('last-updated').textContent='MCP phản hồi gần nhất: '+new Date().toLocaleTimeString('vi-VN');},getAccessToken);
 function setConnection(value,label){$('connection-state').dataset.state=value;$('connection-state').lastElementChild.textContent=label;$('side-status').textContent=label;$('side-host').textContent=location.host||'/mcp';$('tool-count').textContent=state.connected?state.tools.length+' tools':'Chưa kết nối';$('refresh-button').disabled=!state.connected||state.busy;}
 function banner(message){$('banner').textContent=message||'';$('banner').hidden=!message;}
@@ -22,10 +22,22 @@ function renderDisk(data){const list=$('disk-list');list.replaceChildren();for(c
 function renderAlerts(data){const summary=$('alert-summary'),list=$('alert-list');list.replaceChildren();const alerts=data.alerts||[];summary.textContent=alerts.length?alerts.length+' cảnh báo · cần xem xét':'Không có cảnh báo theo ngưỡng hiện tại';summary.className=alerts.length?'alert-summary warning':'alert-summary';for(const alert of alerts){const row=document.createElement('div');row.className='alert-row';const dot=document.createElement('i'),content=document.createElement('span'),mount=alert.mountPoint?' ('+alert.mountPoint+')':'';content.textContent=(alert.metric||'system')+mount+': '+Number(alert.currentPercent).toFixed(1)+'% / ngưỡng '+Number(alert.thresholdPercent).toFixed(1)+'%. '+(alert.message||'');row.append(dot,content);list.append(row);}if(!alerts.length){const note=document.createElement('p');note.className='empty';note.textContent='Ngưỡng CPU '+data.thresholds.cpuUsagePercent+'%, RAM '+data.thresholds.memoryUsagePercent+'%, disk '+data.thresholds.diskUsagePercent+'%.';list.append(note);}}
 function renderNetwork(data){const list=$('network-list');list.replaceChildren();const sampledAt=performance.now();for(const item of data.interfaces||[]){const rxBytes=Number(item.bytesReceived),txBytes=Number(item.bytesSent),previous=state.networkSamples.get(item.name);let rxRate=null,txRate=null;if(previous){const elapsed=(sampledAt-previous.sampledAt)/1000;if(elapsed>0&&rxBytes>=previous.rxBytes&&txBytes>=previous.txBytes){rxRate=(rxBytes-previous.rxBytes)/elapsed;txRate=(txBytes-previous.txBytes)/elapsed;}}state.networkSamples.set(item.name,{rxBytes,txBytes,sampledAt});const card=document.createElement('article');card.className='network-item';const top=document.createElement('div');top.className='network-top';const name=document.createElement('span');name.textContent=item.name;const link=document.createElement('span');link.textContent=item.isUp?'● UP':'● DOWN';if(!item.isUp)link.className='down';top.append(name,link);const counters=document.createElement('div');counters.className='network-counters';const rx=document.createElement('div'),rxLabel=document.createElement('small'),rxValue=document.createElement('strong'),rxTotal=document.createElement('small');rxLabel.textContent='RX rate';rxValue.textContent=formatRate(rxRate);rxTotal.textContent='Tổng: '+formatBytes(rxBytes);rx.append(rxLabel,rxValue,rxTotal);const tx=document.createElement('div'),txLabel=document.createElement('small'),txValue=document.createElement('strong'),txTotal=document.createElement('small');txLabel.textContent='TX rate';txValue.textContent=formatRate(txRate);txTotal.textContent='Tổng: '+formatBytes(txBytes);tx.append(txLabel,txValue,txTotal);counters.append(rx,tx);card.append(top,counters);list.append(card);}for(const name of state.networkSamples.keys()){if(!(data.interfaces||[]).some(item=>item.name===name))state.networkSamples.delete(name);}if(!list.children.length)list.textContent='Không có network interface khả dụng.';}
 function renderProcesses(data){const body=$('process-rows');body.replaceChildren();$('process-description').textContent='Top '+(data.processes||[]).length+' process · sắp xếp theo '+($('process-sort').value==='memory'?'RAM':'CPU')+' · mẫu '+(data.sampleWindowMs??'—')+' ms';for(const process of data.processes||[]){const row=document.createElement('tr');addCell(row,process.name);addCell(row,process.pid);addCell(row,Number(process.cpuPercent).toFixed(1)+'%');addCell(row,Number(process.memoryPercent).toFixed(2)+'%');addCell(row,formatBytes(process.rssBytes));body.append(row);}if(!body.children.length){const row=document.createElement('tr'),cell=document.createElement('td');cell.colSpan=5;cell.className='empty';cell.textContent='Không có process hoặc dữ liệu không khả dụng.';row.append(cell);body.append(row);}}
+function restoreIncidentDetails(details,incidentId,kind){
+const key=String(incidentId||'unknown')+':'+kind;
+details.dataset.incidentKey=key;
+details.open=state.incidentDetailsOpen.get(key)??false;
+details.addEventListener('toggle',()=>state.incidentDetailsOpen.set(key,details.open));
+}
 function renderIncidents(data){
 const summary=$('incident-summary'),list=$('incident-list');
-list.replaceChildren();
 const incidents=Array.isArray(data.incidents)?data.incidents:[];
+const signature=JSON.stringify(incidents);
+if(signature===state.incidentRenderSignature)return;
+for(const details of list.querySelectorAll('details[data-incident-key]')){
+state.incidentDetailsOpen.set(details.dataset.incidentKey,details.open);
+}
+state.incidentRenderSignature=signature;
+list.replaceChildren();
 summary.textContent=incidents.length?incidents.length+' sự cố đang active':'Không có sự cố active theo các nguồn monitor hiện tại';
 summary.className=incidents.length?'alert-summary warning':'alert-summary';
 for(const incident of incidents){
@@ -41,12 +53,12 @@ meta.textContent='Phát hiện: '+first+' · Lặp lại: '+Number(incident.occu
 row.append(head,message,meta);
 const ai=incident.autoAnalysis;
 if(ai&&ai.status==='complete'&&typeof ai.analysis==='string'){
-const details=document.createElement('details');details.className='incident-ai';
+const details=document.createElement('details');details.className='incident-ai';restoreIncidentDetails(details,incident.incidentId,'analysis');
 const summary=document.createElement('summary');summary.textContent='AI tự động phân tích · '+String(ai.provider||'AI')+' / '+String(ai.model||'');
 const analysis=document.createElement('p');analysis.textContent=ai.analysis;
 details.append(summary,analysis);row.append(details);
 if(typeof ai.proposedScript==='string'&&ai.proposedScript.trim()){
-const proposal=document.createElement('details');proposal.className='incident-ai';
+const proposal=document.createElement('details');proposal.className='incident-ai';restoreIncidentDetails(proposal,incident.incidentId,'proposal');
 const proposalTitle=document.createElement('summary');proposalTitle.textContent=ai.proposalKind==='diagnostic'?'Command chẩn đoán chỉ đọc · chưa thực thi':'AI đề xuất command/script · chưa thực thi';
 const code=document.createElement('pre');code.textContent=ai.proposedScript;code.style.whiteSpace='pre-wrap';code.style.overflowX='auto';
 const requestButton=document.createElement('button');requestButton.type='button';requestButton.className='button primary incident-execute-button';requestButton.textContent=ai.proposalKind==='diagnostic'?'Duyệt và chạy command chẩn đoán':'Duyệt và thực thi bằng quyền root';

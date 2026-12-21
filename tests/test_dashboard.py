@@ -50,6 +50,9 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "REFRESH_INTERVAL_MS=5000" in overview_script.text
         assert "HISTORY_LIMIT=60" in overview_script.text
         assert "incident.autoAnalysis" in overview_script.text
+        assert "incidentRenderSignature" in overview_script.text
+        assert "incidentDetailsOpen" in overview_script.text
+        assert "data-incident-key" in overview_script.text
         assert "is-running" in overview_script.text
         assert "/agent/remediation/followup" in overview_script.text
         assistant = await client.get("/assistant")
