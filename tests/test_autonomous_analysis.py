@@ -476,6 +476,16 @@ async def test_malformed_followup_retries_and_can_be_reanalyzed_without_rerun(
     assert saved["followupAttempts"] == 3
     assert "one JSON object" in saved["followupError"]
     assert saved["lastExecutionResult"]["stderr"] == "service still failed"
+
+    # Simulate an incident persisted by the previous release, which only kept
+    # the compact execution summary instead of separate stdout/stderr fields.
+    legacy_saved = dict(saved)
+    legacy_saved.pop("lastExecutionResult")
+    legacy_saved["lastExecutionSummary"] = (
+        "status=failed; exitCode=5; stdout=; stderr=service still failed"
+    )
+    incidents.update_auto_analysis(incident_id, legacy_saved)
+
     assert len(observed["prompts"]) == 3
     assert all("service still failed" in prompt for prompt in observed["prompts"])
     assert "previous response was rejected" in observed["prompts"][1].lower()
@@ -518,6 +528,7 @@ async def test_malformed_followup_retries_and_can_be_reanalyzed_without_rerun(
     assert saved_after_retry["proposedScript"] == "systemctl status --no-pager --full demo.service"
     assert saved_after_retry["lastExecutionRequestId"] == "b" * 32
     assert saved_after_retry["lastExecutedScript"] == old_script
+    assert "service still failed" in saved_after_retry["lastExecutionResult"]["legacySummary"]
 
 
 @pytest.mark.asyncio
