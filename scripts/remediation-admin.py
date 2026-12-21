@@ -140,6 +140,8 @@ def audit_record(
 
 
 def load_any_request(request_id: str, policy: Any, service_uid: int) -> dict[str, Any]:
+    if is_processed(request_id):
+        raise RemediationError("The remediation request has already been processed")
     loaders: tuple[Callable[[], dict[str, Any]], ...] = (
         lambda: load_service_restart_request(
             request_id,
@@ -147,7 +149,6 @@ def load_any_request(request_id: str, policy: Any, service_uid: int) -> dict[str
             allowed_units=policy.allowed_restart_units,
             expected_owner_uid=service_uid,
             ttl_seconds=policy.request_ttl_seconds,
-            allow_expired=True,
         ),
         lambda: load_service_start_request(
             request_id,
