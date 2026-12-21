@@ -47,9 +47,9 @@ const analysis=document.createElement('p');analysis.textContent=ai.analysis;
 details.append(summary,analysis);row.append(details);
 if(typeof ai.proposedScript==='string'&&ai.proposedScript.trim()){
 const proposal=document.createElement('details');proposal.className='incident-ai';
-const proposalTitle=document.createElement('summary');proposalTitle.textContent='Đề xuất sửa lỗi bằng shell · chưa thực thi';
+const proposalTitle=document.createElement('summary');proposalTitle.textContent=ai.proposalKind==='diagnostic'?'Command chẩn đoán chỉ đọc · chưa thực thi':'AI đề xuất command/script · chưa thực thi';
 const code=document.createElement('pre');code.textContent=ai.proposedScript;code.style.whiteSpace='pre-wrap';code.style.overflowX='auto';
-const requestButton=document.createElement('button');requestButton.type='button';requestButton.textContent='Tạo yêu cầu thực thi (cần root duyệt)';
+const requestButton=document.createElement('button');requestButton.type='button';requestButton.textContent=ai.proposalKind==='diagnostic'?'Tạo yêu cầu chạy command chẩn đoán':'Tạo yêu cầu thực thi (cần root duyệt)';
 const requestStatus=document.createElement('small');
 requestButton.addEventListener('click',async()=>{
 requestButton.disabled=true;requestStatus.textContent='Đang tạo yêu cầu…';

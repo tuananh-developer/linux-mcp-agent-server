@@ -305,6 +305,10 @@ class IncidentStore:
                 ):
                     raise ValueError("Invalid automatic shell proposal")
                 safe["proposedScript"] = proposed_script
+                proposal_kind = analysis.get("proposalKind", "ai")
+                if proposal_kind not in {"ai", "diagnostic"}:
+                    raise ValueError("Invalid automatic shell proposal kind")
+                safe["proposalKind"] = proposal_kind
         else:
             error = analysis.get("error")
             retry_at = analysis.get("retryAt", 0)

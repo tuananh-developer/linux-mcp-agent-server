@@ -102,6 +102,7 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     assert record["autoAnalysis"]["status"] == "complete"
     assert "inactive" in record["autoAnalysis"]["analysis"]
     assert record["autoAnalysis"]["proposedScript"] == "/usr/bin/systemctl is-active demo.service"
+    assert record["autoAnalysis"]["proposalKind"] == "ai"
     assert observed["api_key"] == "not-persisted-test-key"
     assert observed["tools"] == []
     assert "demo.service" in observed["prompt"]
@@ -192,3 +193,82 @@ def test_auto_analysis_file_rejects_invalid_model_identifier(tmp_path: Path) -> 
     store = AutoAnalysisConfigStore(tmp_path / "state" / "auto-analysis.json")
     with pytest.raises(AutoAnalysisConfigError, match="model is invalid"):
         store.enable("subject", "openai", "bad model id")
+
+
+@pytest.mark.asyncio
+async def test_completed_incident_without_script_is_reanalyzed_with_read_only_command(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    incidents = IncidentStore(tmp_path / "monitor" / "incidents")
+    created = incidents.reconcile([{
+        "fingerprint": "service:demo.service",
+        "severity": "critical",
+        "category": "service_unavailable",
+        "title": "Demo service unavailable",
+        "summary": "The explicitly monitored service is inactive.",
+        "evidence": {
+            "unit": "demo.service",
+            "activeState": "inactive",
+            "observedAt": "2026-12-21T10:00:00Z",
+        },
+    }])
+    incident_id = str(created[0]["incidentId"])
+    incidents.update_auto_analysis(incident_id, {
+        "status": "complete",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "analysis": "The service is inactive; root cause is not yet known.",
+        "analyzedAt": "2026-12-21T10:01:00Z",
+        "attempts": 1,
+    })
+
+    automation = AutoAnalysisConfigStore(tmp_path / "monitor" / "auto-analysis.json")
+    automation.enable("subject-a", "openrouter", "openrouter/free")
+
+    class FakeVault:
+        def get(self, _subject: str, _provider: str) -> dict[str, str]:
+            return {"api_key": "fake-key"}
+
+    monkeypatch.setattr(
+        CredentialVault,
+        "from_environment",
+        cast(Any, classmethod(lambda _cls: FakeVault())),
+    )
+
+    async def no_command_response(
+        _self: ProviderGateway,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        assert tools == []
+        assert "MUST finish with exactly one fenced bash block" in messages[0]["content"]
+        return {
+            "message": {
+                "role": "assistant",
+                "content": "Chưa đủ bằng chứng để kết luận nguyên nhân. Cần xem trạng thái và journal.",
+                "tool_calls": [],
+            }
+        }
+
+    monkeypatch.setattr(ProviderGateway, "chat", no_command_response)
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            allowed_restart_units=(),
+            allowed_start_units=("demo.service",),
+            allowed_log_cleanup_dirs=(),
+            log_cleanup_min_age_days=30,
+        ),
+    )
+
+    assert await analyze_one_pending_incident(settings, incidents, automation) is True
+    result = incidents.get_incident(incident_id)["autoAnalysis"]
+    assert result["status"] == "complete"
+    assert result["attempts"] == 2
+    assert result["proposalKind"] == "diagnostic"
+    assert result["proposedScript"] == (
+        "systemctl status --no-pager --full demo.service; "
+        "journalctl --no-pager -n 80 -u demo.service"
+    )
+    assert "command chẩn đoán chỉ đọc" in result["analysis"]

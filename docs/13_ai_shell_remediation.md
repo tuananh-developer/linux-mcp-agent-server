@@ -1,6 +1,6 @@
 # AI-proposed shell remediation
 
-The automatic incident worker may attach one optional fenced `bash`/`sh` block to its analysis when the configured telemetry supports a concrete repair. It never executes the block.
+The automatic incident worker attaches one fenced `bash`/`sh` proposal to each supported incident. When evidence supports a concrete repair, the AI may propose a bounded repair command or multi-step script. When the root cause is uncertain or the AI omits a valid command, the server supplies a deterministic read-only diagnostic command based only on allowlisted incident telemetry. A one-line shell command is valid; it does not need to be a multi-line script. No proposal is executed automatically.
 
 ## Approval flow
 
