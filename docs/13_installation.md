@@ -84,11 +84,11 @@ The application binds to `127.0.0.1:3002`. Caddy exposes the dashboard, assistan
 
 ## Guarded service recovery
 
-Service recovery is disabled by default. The MCP service account remains non-root and cannot restart services. AI requests only create pending proposals; a root administrator must approve an exact action locally.
+Mutating recovery is disabled by default. The MCP service account remains non-root and cannot start/restart services or delete files. AI tools only create pending proposals; a root administrator must approve an exact action locally.
 
 The installer creates:
 
-- `/etc/linux-mcp-agent/remediation-policy.json` — root-owned, readable by the MCP service account, with an empty restart allowlist by default.
+- `/etc/linux-mcp-agent/remediation-policy.json` — root-owned, readable by the MCP service account, with empty start/restart allowlists and no log-cleanup directories by default.
 - `/var/lib/linux-mcp-agent/remediation/requests` — private pending-request storage owned by `linux-mcp-agent`.
 - `/var/lib/linux-mcp-agent-admin/processed` — root-only one-time approval markers.
 - `/var/log/linux-mcp-agent/remediation.jsonl` — root-owned audit log.
@@ -142,7 +142,7 @@ sudo /opt/linux-mcp-agent-server/.venv/bin/python \
   /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve REQUEST_ID
 ```
 
-The CLI displays the exact unit, reason, requester and expiry. Approval requires typing `RESTART linux-mcp-agent-recovery-demo.service`. Use `reject REQUEST_ID` to reject a proposal. Requests expire after the configured TTL and cannot be processed twice. After approval, ask the AI to check the service again; it must use read-only diagnostics to verify the result.
+The CLI displays the exact action, target, reason, requester and expiry. A restart proposal requires `RESTART linux-mcp-agent-recovery-demo.service`; a start proposal requires `START linux-mcp-agent-recovery-demo.service`. Use `reject REQUEST_ID` to reject a proposal. Requests expire after the configured TTL and cannot be processed twice. After approval, ask the AI to check the service again; it must use read-only diagnostics to verify the result.
 
 Audit records are written to `/var/log/linux-mcp-agent/remediation.jsonl`. The CLI requires root, validates the root-owned policy and service-owned request file, and invokes fixed `systemctl start UNIT` or `systemctl restart UNIT` argument vectors without a shell. It does not accept arbitrary commands.
 
@@ -167,7 +167,7 @@ The user must explicitly request cleanup after reviewing the preview. The root C
 
 Older policy files remain valid. Missing `allowed_start_units` and `allowed_log_cleanup_dirs` fields default to empty, so the new capabilities remain disabled until an administrator configures them.
 
-Existing installations receive the empty default policy and admin directories through `scripts/upgrade.sh`. Recovery remains disabled until an administrator explicitly configures both allowlists.
+Existing installations with the original policy schema remain valid; missing start and cleanup fields default to disabled. The installer/upgrade path retains the empty restart policy and creates the admin directories. Recovery remains disabled until an administrator explicitly configures the relevant unit allowlist or exact log-cleanup directory.
 
 ## Background incident monitoring
 
@@ -187,7 +187,7 @@ Restart the MCP application to apply the configuration:
 sudo systemctl restart linux-mcp-agent.service
 ```
 
-The monitor never reads logs automatically, scans every systemd unit, executes shell commands or changes the host. It tracks only the configured thresholds and explicitly selected services. When a service is down, the planner may recommend an approved restart only if the exact unit is in the administrator restart allowlist. The AI planner itself never executes the restart; the root-only CLI approval procedure above remains mandatory.
+The monitor never reads logs automatically, scans every systemd unit, executes shell commands or changes the host. It tracks only the configured thresholds and explicitly selected services. When a service is unavailable, the planner may recommend a proposal-only start or restart only if the exact unit is in the matching administrator allowlist. For disk incidents, it may recommend a read-only preview of old rotated logs in an exact configured directory. The AI planner never executes changes; every mutating action requires the root-only CLI approval procedure above.
 
 To pause background checks without removing settings, set `MONITOR_ENABLED=false` and restart the MCP application. The incident history is retained.
 
