@@ -212,10 +212,8 @@ def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[s
     try:
         process.wait(timeout=2)
     except subprocess.TimeoutExpired:
-        try:
+        with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
         process.kill()
         process.wait()
 
