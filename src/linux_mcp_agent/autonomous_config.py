@@ -11,12 +11,13 @@ import os
 import re
 import stat
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 _ALLOWED_PROVIDERS = {"gemini", "openai", "openrouter", "anthropic", "ollama"}
-_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\\Z")
+_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}\Z")
 _MAX_CONFIG_BYTES = 16 * 1024
 
 
@@ -163,7 +164,7 @@ class AutoAnalysisConfigStore:
             "subject": subject,
             "provider": provider,
             "model": model,
-            "created_at": int(__import__("time").time()),
+            "created_at": int(time.time()),
         }
         if base_url is not None:
             value["base_url"] = base_url
