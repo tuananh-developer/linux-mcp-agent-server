@@ -367,21 +367,23 @@ def approve_shell_request_noninteractive(
         raise RemediationError("The host remediation unit timed out; inspect systemd and the remediation audit log.") from None
     except OSError:
         raise RemediationError("Could not start the host-level remediation unit via systemd-run.") from None
-    if completed.returncode != 0:
-        detail = completed.stderr.strip()[:500] or "The host remediation unit failed."
-        print(json.dumps({
-            "requestId": request_id, "scriptSha256": expected_sha256,
-            "status": "execution_failed", "exitCode": None,
-            "stdout": completed.stdout[-12_000:], "stderr": detail,
-        }, ensure_ascii=False))
-        return 1
     output = completed.stdout.strip()
     try:
         result = json.loads(output)
     except json.JSONDecodeError:
+        if completed.returncode != 0:
+            detail = completed.stderr.strip()[:500] or "The host remediation unit failed before returning a result."
+            print(json.dumps({
+                "requestId": request_id, "scriptSha256": expected_sha256,
+                "status": "execution_failed", "exitCode": None,
+                "stdout": "", "stderr": detail,
+            }, ensure_ascii=False))
+            return 1
         raise RemediationError("The host remediation unit returned invalid structured output") from None
+    if not isinstance(result, dict):
+        raise RemediationError("The host remediation unit returned an invalid result")
     print(json.dumps(result, ensure_ascii=False))
-    return 0 if isinstance(result, dict) and result.get("status") == "completed" else 1
+    return 0 if completed.returncode == 0 and result.get("status") == "completed" else 1
 
 
 def execute_shell_request(
