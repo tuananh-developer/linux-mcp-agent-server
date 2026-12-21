@@ -110,10 +110,25 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     assert await analyze_one_pending_incident(settings, incidents, automation) is False
 
 
+@pytest.mark.parametrize(
+    "invalid_message",
+    [
+        {
+            "content": "",
+            "tool_calls": [{"function": {"name": "request_service_restart", "arguments": {}}}],
+        },
+        {
+            "content": "Tôi sẽ gọi công cụ. <tool_call>get_active_incidents</tool_call>",
+            "tool_calls": [],
+        },
+    ],
+    ids=["structured-tool-call", "textual-tool-call-markup"],
+)
 @pytest.mark.asyncio
 async def test_failed_background_analysis_is_bounded_and_retried_later(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    invalid_message: dict[str, Any],
 ) -> None:
     incidents = IncidentStore(tmp_path / "monitor" / "incidents")
     created = incidents.reconcile([{
@@ -146,8 +161,7 @@ async def test_failed_background_analysis_is_bounded_and_retried_later(
         return {
             "message": {
                 "role": "assistant",
-                "content": "",
-                "tool_calls": [{"function": {"name": "request_service_restart", "arguments": {}}}],
+                **invalid_message,
             }
         }
 
