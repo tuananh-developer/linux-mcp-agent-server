@@ -67,7 +67,7 @@ def create_shell_request(
     if len(list(requests_dir.glob("*.json"))) >= MAX_PENDING_REQUESTS:
         raise RemediationError("The pending remediation queue is full")
     request_id = secrets.token_hex(16)
-    digest = shell_script_digest(script)
+    digest = shellshell_script_digest(script)
     created = now.isoformat(timespec="seconds")
     expires = (now + timedelta(seconds=ttl_seconds)).isoformat(timespec="seconds")
     payload = {
