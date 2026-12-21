@@ -583,3 +583,86 @@ async def test_failed_followup_retry_cannot_exceed_six_remediation_rounds(
     assert saved["lastExecutedScript"] == old_script
     assert saved["lastExecutionRequestId"] == request_id
 
+@pytest.mark.asyncio
+async def test_followup_provider_failure_keeps_execution_consumed(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    from linux_mcp_agent.autonomous_analysis import analyze_remediation_execution
+
+    incidents = IncidentStore(tmp_path / "monitor" / "incidents")
+    created = incidents.reconcile([{
+        "fingerprint": "service:demo.service",
+        "severity": "critical",
+        "category": "service_unavailable",
+        "title": "Demo service unavailable",
+        "summary": "The explicitly monitored service is inactive.",
+        "evidence": {"unit": "demo.service", "activeState": "inactive"},
+    }])
+    incident_id = str(created[0]["incidentId"])
+    old_script = "systemctl start demo.service"
+    incidents.update_auto_analysis(incident_id, {
+        "status": "complete",
+        "provider": "openrouter",
+        "model": "openrouter/free",
+        "analysis": "The service is unavailable.",
+        "analyzedAt": "2026-12-21T10:01:00Z",
+        "attempts": 1,
+        "proposedScript": old_script,
+        "proposalKind": "ai",
+    })
+    automation = AutoAnalysisConfigStore(tmp_path / "monitor" / "auto-analysis.json")
+    automation.enable("subject-a", "openrouter", "openrouter/free")
+
+    class FakeVault:
+        def get(self, _subject: str, _provider: str) -> dict[str, str]:
+            return {"api_key": "fake-key"}
+
+    monkeypatch.setattr(
+        CredentialVault,
+        "from_environment",
+        cast(Any, classmethod(lambda _cls: FakeVault())),
+    )
+
+    async def broken_chat(
+        _self: ProviderGateway,
+        _messages: list[dict[str, Any]],
+        _tools: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        raise RuntimeError("provider temporarily unavailable")
+
+    monkeypatch.setattr(ProviderGateway, "chat", broken_chat)
+    settings = cast(
+        Settings,
+        SimpleNamespace(
+            allowed_restart_units=(),
+            allowed_start_units=("demo.service",),
+            allowed_log_cleanup_dirs=(),
+            log_cleanup_min_age_days=30,
+        ),
+    )
+
+    with pytest.raises(RuntimeError, match="temporarily unavailable"):
+        await analyze_remediation_execution(
+            settings,
+            incidents,
+            incident_id,
+            {
+                "requestId": "d" * 32,
+                "status": "failed",
+                "exitCode": 5,
+                "stdout": "",
+                "stderr": "service still failed",
+            },
+            automation,
+        )
+
+    saved = incidents.get_incident(incident_id)["autoAnalysis"]
+    assert saved["proposedScript"] == old_script
+    assert saved["lastExecutedScript"] == old_script
+    assert saved["lastExecutionRequestId"] == "d" * 32
+    assert saved["lastExecutionResult"]["stderr"] == "service still failed"
+    assert saved["followupStatus"] == "failed"
+    assert saved["followupAttempts"] == 1
+    assert "temporarily unavailable" in saved["followupError"]
+
