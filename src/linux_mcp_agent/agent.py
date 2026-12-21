@@ -412,6 +412,14 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
                 )
             if enabled is not True:
                 raise AgentError("Trường enabled phải là true hoặc false.")
+            existing_automation = auto_analysis_store.load()
+            if (
+                existing_automation is not None
+                and existing_automation["subject"] != subject
+            ):
+                raise AutoAnalysisConfigError(
+                    "Automatic incident analysis is already managed by another Keycloak account."
+                )
             provider = payload.get("provider")
             model = payload.get("model")
             if not isinstance(provider, str) or provider not in {
