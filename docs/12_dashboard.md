@@ -8,7 +8,7 @@ The browser dashboard is served at / and /dashboard; the optional AI assistant i
 - It discovers the MCP tool registry and requires the original eight diagnostic tools plus `get_active_incidents` before marking the dashboard connected.
 - The overview periodically invokes get_system_metrics, get_disk_usage, list_processes, get_network_stats, get_system_alerts, get_active_incidents, get_service_status, and check_port.
 - Network panels calculate current RX/TX throughput from consecutive cumulative counter samples while retaining total bytes received/sent; the first sample establishes the baseline.
-- The incident panel lists active incidents detected by the server-side background monitor, including severity, first-seen time and occurrence count; it links to the AI assistant for evidence-based analysis.
+- The incident panel lists active incidents detected by the server-side background monitor, including severity, first-seen time and occurrence count. When automatic AI triage is enabled, each incident also displays its saved read-only diagnosis without requiring a chat prompt.
 - Overall connection state distinguishes healthy, degraded, expired-auth and offline states. Expired or insufficient Keycloak tokens trigger reconnection instead of leaving a stale connected indicator.
 - The process table can be sorted by CPU or RAM and filtered by process name. The service, single-port, and log panels remain explicit, read-only checks.
 - HTTP 502/503/504 responses identify the Caddy-to-MCP upstream problem instead of showing a generic connection failure. Partial failures remain visible per dashboard panel.
@@ -16,6 +16,7 @@ The browser dashboard is served at / and /dashboard; the optional AI assistant i
 - The AI assistant supports Google Gemini, OpenAI, OpenRouter, Anthropic Claude, and Ollama. OpenRouter uses the OpenAI-compatible API adapter; select a free model ID (for example `nvidia/nemotron-3-ultra-550b-a55b:free`) and provide an OpenRouter API key. Free model availability and limits are controlled by OpenRouter and upstream providers.
 - The model gateway converts provider-specific tool calls into one bounded internal format. Tool execution still happens through the same authenticated MCP client and only uses tools advertised by the server.
 - Provider API keys are accepted only in authenticated, same-origin `/agent/test` and `/agent/chat` requests. When the user opts in, the server encrypts the key with AES-256-GCM and persists ciphertext only in `/var/lib/linux-mcp-agent/provider-credentials.json`. Records are scoped to the authenticated Keycloak `sub` and provider; the subject and API key are not stored in plaintext. The credential-list endpoint returns provider/model metadata only and never returns the key. The browser keeps newly entered keys in module memory only and never writes them to localStorage, cookies or IndexedDB.
+- Automatic AI triage is an explicit, one-time opt-in managed by the Keycloak account that enabled it. The background worker reads the selected owner's saved provider credential from the encrypted vault; the automation config stores only the account subject, provider, model and (for Ollama) loopback URL. A credential in use by automation cannot be deleted until automation is disabled.
 - OpenAI, Gemini, and Anthropic requests are sent to their fixed official API origins. Ollama is restricted to HTTP loopback on the MCP host; arbitrary remote Ollama URLs are rejected.
 
 ## Security boundaries
@@ -23,7 +24,7 @@ The browser dashboard is served at / and /dashboard; the optional AI assistant i
 - The MCP bearer token is held in JavaScript memory only. It is not persisted to localStorage or cookies. Provider API keys are a separate credential type: when the user explicitly opts in, they are saved encrypted on the MCP host and are never returned to the browser.
 - Browser requests are same-origin and carry the same bearer token to the MCP endpoint. The browser cannot choose an arbitrary host, shell command, remote port target, or filesystem path.
 - The dashboard uses textContent for host-provided values and log output; it does not render process names or journal messages as HTML.
-- The dashboard remains read-only. It does not start/stop services, terminate processes, edit files, or issue remote scans. The incident panel only reads monitor records; service recovery still goes through the separate root-only approval CLI.
+- The dashboard remains read-only. It does not start/stop services, terminate processes, edit files, or issue remote scans. The incident panel only reads monitor records and saved AI text. The background triage worker receives no MCP tools, sends no journal logs, and cannot create remediation requests. Service recovery still goes through an explicit user request and the separate root-only approval CLI.
 - Network counters are cumulative byte counters, not calculated throughput rates.
 - Service inspection remains constrained by ALLOWED_SYSTEMD_UNITS; a service that is not allowlisted is shown as unavailable.
 
@@ -38,6 +39,14 @@ Keycloak login is handled by the browser through Authorization Code + PKCE (S256
 Create a normal user once in the `linux-agent` realm from the Keycloak Admin Console (`https://auth.home.arpa/admin/`): select realm `linux-agent`, create a user, set a non-temporary password, and keep self-registration disabled. The account is used only for browser sign-in; the MCP server still validates the audience and `mcp.read` scope through its private introspection client.
 
 The browser keeps access and refresh tokens in JavaScript memory and refreshes the access token before expiry while the Keycloak session remains valid. Only the short-lived PKCE state/verifier transaction is kept in `sessionStorage` across the redirect; tokens are never persisted there, in localStorage, cookies or the database. Reloading the page restarts the redirect flow; an active Keycloak SSO session normally avoids re-entering credentials. Disconnect clears the in-memory tokens.
+
+### Automatic incident triage
+
+Open `/assistant`, choose and test an AI provider, then save a hosted provider key with **Lưu API key đã mã hóa trên MCP Server**. Ollama can be used without a hosted key when it is running on the MCP host's loopback address. Enable **Tự động dùng AI phân tích sự cố mới**. The setting is deployment-wide and only the Keycloak account that enabled it can change or disable it; other accounts can see that it is enabled but cannot manage it.
+
+When the monitor records a new active incident, a separate background worker sends one bounded request to the selected model. The payload contains only allowlisted monitor telemetry and the deterministic remediation plan; it does not include journal logs, process command lines, environment values or credentials. The diagnosis is saved to the incident and appears in the dashboard's incident card on the next refresh. Failed analyses are retried a limited number of times, not continuously.
+
+Automatic analysis is not automatic repair. The worker has no MCP tools, does not create start/restart or cleanup proposals, and cannot execute host changes. A user must explicitly request a supported proposal, and a root administrator must approve it with the local CLI. Hosted-provider usage may incur provider charges. Disabling this setting stops new AI analysis but leaves read-only monitoring and incident detection active.
 
 ### Provider credential vault
 
