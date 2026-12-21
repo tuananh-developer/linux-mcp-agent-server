@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import secrets
+import signal
 import stat
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -139,28 +140,35 @@ def load_shell_request(
 
 
 def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[str, Any]:
-    """Run the exact reviewed script with a minimal environment and bounded output."""
-    if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\x00" in script:
+    """Run the exact reviewed script in its own process group with bounded output."""
+    if not isinstance(script, str) or not script.strip() or len(script.encode("utf-8")) > _MAX_SCRIPT_BYTES or "\\x00" in script or not _valid_script(script):
         raise RemediationError("The approved shell script is invalid")
     if type(timeout_seconds) is not int or not 1 <= timeout_seconds <= _MAX_TIMEOUT:
         raise RemediationError("The shell execution timeout is invalid")
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": "/root", "LANG": "C.UTF-8"}
     try:
-        result = subprocess.run(
+        process = subprocess.Popen(
             ["/bin/bash", "--noprofile", "--norc", "-euo", "pipefail", "-c", script],
-            cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True,
-            text=True, errors="replace", timeout=timeout_seconds, check=False,
-            shell=False, start_new_session=True,
+            cwd="/", env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True,
         )
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout.decode("utf-8", "replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode("utf-8", "replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
-        return {"status":"timed_out","exitCode":None,"stdout":stdout[-_MAX_OUTPUT:],"stderr":stderr[-_MAX_OUTPUT:]}
+        try:
+            stdout, stderr = process.communicate(timeout=timeout_seconds)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+            return {
+                "status": "timed_out", "exitCode": None,
+                "stdout": stdout[-_MAX_OUTPUT:], "stderr": stderr[-_MAX_OUTPUT:],
+            }
     except OSError:
-        return {"status":"execution_failed","exitCode":None,"stdout":"","stderr":"Could not start /bin/bash"}
+        return {"status": "execution_failed", "exitCode": None, "stdout": "", "stderr": "Could not start /bin/bash"}
     return {
-        "status": "completed" if result.returncode == 0 else "failed",
-        "exitCode": result.returncode,
-        "stdout": result.stdout[-_MAX_OUTPUT:],
-        "stderr": result.stderr[-_MAX_OUTPUT:],
+        "status": "completed" if process.returncode == 0 else "failed",
+        "exitCode": process.returncode,
+        "stdout": stdout[-_MAX_OUTPUT:],
+        "stderr": stderr[-_MAX_OUTPUT:],
     }
