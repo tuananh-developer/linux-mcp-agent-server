@@ -36,6 +36,9 @@ async def test_server_registers_the_required_mcp_interface(
         "check_port",
         "get_system_alerts",
         "request_service_restart",
+        "request_service_start",
+        "preview_rotated_log_cleanup",
+        "request_log_cleanup",
         "get_active_incidents",
         "plan_incident_remediation",
     }
@@ -75,6 +78,9 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "check_port",
             "get_system_alerts",
             "request_service_restart",
+            "request_service_start",
+            "preview_rotated_log_cleanup",
+            "request_log_cleanup",
             "get_active_incidents",
             "plan_incident_remediation",
         }
