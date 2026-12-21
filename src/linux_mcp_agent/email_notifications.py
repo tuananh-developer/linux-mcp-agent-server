@@ -453,6 +453,9 @@ def process_email_notifications_once(
                     state["alertLastError"],
                 )
             store.update_email_notification(incident_id, state)
+            # Limit each worker cycle to one SMTP attempt. This prevents a backlog
+            # of active incidents from bursting into providers such as Mailtrap.
+            return
 
         # The first alert is immediate. If AI is still running, send one separate
         # update when it completes (or reports terminal failure after bounded retries).
@@ -519,6 +522,8 @@ def process_email_notifications_once(
                     state["analysisLastError"],
                 )
             store.update_email_notification(incident_id, state)
+            # Follow-up messages are subject to the same per-cycle delivery limit.
+            return
 
 
 async def email_notification_loop(settings: Settings, store: IncidentStore) -> None:
