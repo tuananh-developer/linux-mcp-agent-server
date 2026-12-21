@@ -67,6 +67,59 @@ The AI assistant is enabled but no hosted AI API key is generated or bundled. In
 For automatic AI incident triage, first save and test the hosted provider key (Ollama needs no key), then enable **Tự động dùng AI phân tích sự cố mới** in the assistant panel. This is a deployment-wide opt-in controlled by the Keycloak account that enabled it. The worker analyzes new incidents without a chat prompt and stores its read-only diagnosis on the incident for the dashboard to display. It sends bounded monitoring evidence and the deterministic plan to the selected provider; journal logs are not sent. Provider usage may incur charges.
 
 The generated Keycloak bootstrap administrator password and Compose database secret are stored in `/etc/linux-mcp-agent/compose.env` (root-only). The external MCP machine-client credentials are in `/etc/linux-mcp-agent/agent-client.env` (root-only). The MCP introspection secret and other service settings are stored in `/etc/linux-mcp-agent/server.env`.
+## Email incident notifications
+
+Email alerts are optional and run in a separate Python background worker inside the MCP service. They do not require n8n, a database, or another daemon, and an SMTP outage does not block incident monitoring or AI triage.
+
+The first email is sent when a new incident is detected. It includes the severity, observed monitor evidence, and the deterministic remediation plan. If automatic AI triage is enabled but has not finished yet, the first email says that analysis is pending; a follow-up email is sent when AI analysis completes or exhausts its bounded retry attempts. Notification state is stored with the incident so normal monitor cycles do not send the same alert repeatedly. SMTP delivery failures are retried with bounded backoff. Journal logs and provider/API credentials are not included in email content.
+
+### Test with Mailtrap Email Sandbox
+
+1. In Mailtrap, open **Email Testing → Sandboxes**, select a sandbox, then open **Integration → SMTP**.
+2. Copy the sandbox's host, port, username and password. Use the values shown for your own sandbox (the example host/port below may differ by region).
+3. Edit `/etc/linux-mcp-agent/server.env` and configure:
+
+```dotenv
+ALERT_EMAIL_ENABLED=true
+SMTP_HOST=sandbox.smtp.mailtrap.io
+SMTP_PORT=2525
+SMTP_USERNAME=YOUR_SANDBOX_USERNAME
+SMTP_PASSWORD=YOUR_SANDBOX_PASSWORD
+SMTP_STARTTLS=true
+SMTP_TIMEOUT_SECONDS=15
+ALERT_EMAIL_FROM=Linux Observatory <alerts@example.com>
+ALERT_EMAIL_RECIPIENTS=operator@example.com
+```
+
+4. Protect the file and restart MCP:
+
+```bash
+sudo chown root:linux-mcp-agent /etc/linux-mcp-agent/server.env
+sudo chmod 0640 /etc/linux-mcp-agent/server.env
+sudo systemctl restart linux-mcp-agent.service
+sudo journalctl -u linux-mcp-agent.service -n 40 --no-pager
+```
+
+5. Confirm the log contains `Email notification worker started`. Trigger a test incident by stopping an explicitly monitored demo service. The email should appear in the Mailtrap Sandbox inbox, not in a real recipient's inbox. Check both the initial incident alert and the later AI-analysis update.
+
+### Send real email with Mailtrap Email Sending
+
+After verifying the message with Sandbox, set up and verify a sending domain in Mailtrap Email Sending. Use the transactional SMTP stream for incident notifications:
+
+```dotenv
+ALERT_EMAIL_ENABLED=true
+SMTP_HOST=live.smtp.mailtrap.io
+SMTP_PORT=587
+SMTP_USERNAME=api
+SMTP_PASSWORD=YOUR_MAILTRAP_API_TOKEN
+SMTP_STARTTLS=true
+SMTP_TIMEOUT_SECONDS=15
+ALERT_EMAIL_FROM=Linux Observatory <alerts@your-verified-domain.example>
+ALERT_EMAIL_RECIPIENTS=your-real-inbox@example.com
+```
+
+The sender address must belong to a verified sending domain. Keep the SMTP password in the root-protected `/etc/linux-mcp-agent/server.env`; never commit it to Git, paste it into issue comments, or put it in the browser UI. Replace the example addresses with addresses you control.
+
 
 The provider vault master key is stored at `/etc/linux-mcp-agent/provider-vault.key`. The ciphertext and its lock file are stored under `/var/lib/linux-mcp-agent/`. Back up the master key separately from the ciphertext. Losing the master key makes saved provider keys unrecoverable.
 
