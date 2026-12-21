@@ -37,7 +37,7 @@ def _script_digest(script: str) -> str:
 
 
 def _valid_script(script: str) -> bool:
-    return all(character in "\\n\\t" or (ord(character) >= 32 and ord(character) != 127) for character in script)
+    return all(character in "\n\t" or (ord(character) >= 32 and ord(character) != 127) for character in script)
 
 
 def create_shell_request(
