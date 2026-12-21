@@ -264,7 +264,7 @@ class IncidentStore:
         """Atomically attach bounded, secret-free analysis metadata to one incident."""
         if not _INCIDENT_ID_RE.fullmatch(incident_id):
             raise ValueError("Invalid incident ID")
-        if not isinstance(analysis, dict) or analysis.get("status") not in {"complete", "failed"}:
+        if analysis.get("status") not in {"complete", "failed"}:
             raise ValueError("Invalid automatic-analysis record")
         status = analysis["status"]
         provider = analysis.get("provider")
