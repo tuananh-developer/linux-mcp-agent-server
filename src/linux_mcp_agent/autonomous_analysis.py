@@ -427,6 +427,12 @@ async def analyze_remediation_execution(
     if not isinstance(request_id, str) or not re.fullmatch(r"[a-f0-9]{32}", request_id):
         raise ValueError("The remediation execution result is invalid.")
 
+    if iteration >= _MAX_REMEDIATION_ITERATIONS:
+        raise ValueError(
+            f"Automatic remediation reached the {_MAX_REMEDIATION_ITERATIONS}-proposal limit; "
+            "manual investigation is required."
+        )
+
     if retry_failed:
         if (
             current.get("followupStatus") != "failed"
@@ -438,11 +444,6 @@ async def analyze_remediation_execution(
         if not isinstance(saved_execution, dict):
             raise ValueError("The previous execution output is unavailable for a safe AI retry.")
         execution = {"requestId": request_id, **saved_execution}
-    elif iteration >= _MAX_REMEDIATION_ITERATIONS:
-        raise ValueError(
-            f"Automatic remediation reached the {_MAX_REMEDIATION_ITERATIONS}-proposal limit; "
-            "manual investigation is required."
-        )
 
     status = execution.get("status")
     exit_code = execution.get("exitCode")
