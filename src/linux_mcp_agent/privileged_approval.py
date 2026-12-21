@@ -5,6 +5,7 @@ import base64
 import json
 import os
 import shlex
+import stat
 from pathlib import Path
 from urllib.parse import urlencode
 from urllib.request import ProxyHandler, Request, build_opener
@@ -25,7 +26,7 @@ def _read_service_environment() -> dict[str, str]:
     try:
         metadata = os.fstat(fd)
         if (
-            not os.path.isfile(_ENV_FILE)
+            not stat.S_ISREG(metadata.st_mode)
             or metadata.st_uid != 0
             or metadata.st_mode & 0o022
             or metadata.st_size > 65_536
