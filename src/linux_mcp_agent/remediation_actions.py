@@ -27,7 +27,7 @@ from linux_mcp_agent.remediation import (
 )
 
 _MAX_REQUEST_BYTES = 16_384
-_ROTATED_LOG_RE = re.compile(r"^.+\\.log(?:\\.\\d+|-\\d{8})(?:\\.gz)?$")
+_ROTATED_LOG_RE = re.compile(r"^.+\.log(?:\.\d+|-\d{8})(?:\.gz)?$")
 _MAX_REASON_LENGTH = 500
 
 
@@ -79,7 +79,7 @@ def _write_pending_request(
         with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
             descriptor = -1
             json.dump(request, stream, ensure_ascii=False, separators=(",", ":"))
-            stream.write("\\n")
+            stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
     except OSError as exc:
