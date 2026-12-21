@@ -7,6 +7,7 @@ proposal-creation time.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -180,10 +181,8 @@ def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[s
             if not timed_out and now >= deadline:
                 timed_out = True
                 drain_deadline = now + 1.5
-                try:
+                with contextlib.suppress(ProcessLookupError):
                     os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
-                    pass
             if timed_out and drain_deadline is not None and now >= drain_deadline:
                 for key in list(selector.get_map().values()):
                     selector.unregister(key.fileobj)
