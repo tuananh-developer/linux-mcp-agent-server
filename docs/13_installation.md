@@ -64,6 +64,8 @@ Sign in with the first dashboard username/password provided during installation.
 
 The AI assistant is enabled but no hosted AI API key is generated or bundled. In the dashboard, select Gemini, OpenAI, OpenRouter or Anthropic, enter a provider key and model, test the connection, and enable the option to save the key on the MCP server. The server stores the API key encrypted per Keycloak subject. Ollama remains an option for a local provider and does not require a hosted API key.
 
+For automatic AI incident triage, first save and test the hosted provider key (Ollama needs no key), then enable **Tự động dùng AI phân tích sự cố mới** in the assistant panel. This is a deployment-wide opt-in controlled by the Keycloak account that enabled it. The worker analyzes new incidents without a chat prompt and stores its read-only diagnosis on the incident for the dashboard to display. It sends bounded monitoring evidence and the deterministic plan to the selected provider; journal logs are not sent. Provider usage may incur charges.
+
 The generated Keycloak bootstrap administrator password and Compose database secret are stored in `/etc/linux-mcp-agent/compose.env` (root-only). The external MCP machine-client credentials are in `/etc/linux-mcp-agent/agent-client.env` (root-only). The MCP introspection secret and other service settings are stored in `/etc/linux-mcp-agent/server.env`.
 
 The provider vault master key is stored at `/etc/linux-mcp-agent/provider-vault.key`. The ciphertext and its lock file are stored under `/var/lib/linux-mcp-agent/`. Back up the master key separately from the ciphertext. Losing the master key makes saved provider keys unrecoverable.
@@ -171,7 +173,7 @@ Existing installations with the original policy schema remain valid; missing sta
 
 ## Background incident monitoring
 
-The background monitor is enabled by default and runs in the MCP process. It checks CPU, memory and configured filesystem thresholds every 60 seconds, storing incidents under `/var/lib/linux-mcp-agent/monitor/incidents`. The dashboard's **Phát hiện sự cố** panel shows active incidents; the AI assistant can inspect one with `get_active_incidents` and generate a plan with `plan_incident_remediation`.
+The background monitor is enabled by default and runs in the MCP process. It checks CPU, memory and configured filesystem thresholds every 60 seconds, storing incidents under `/var/lib/linux-mcp-agent/monitor/incidents`. The dashboard's **Phát hiện sự cố** panel shows active incidents; the AI assistant can inspect one with `get_active_incidents` and generate a plan with `plan_incident_remediation`. When automatic AI triage is enabled by a Keycloak owner in the assistant panel, a separate background worker analyzes new incidents and saves its diagnosis; no one needs to open chat or prompt it.
 
 Systemd service monitoring is opt-in. First confirm that the unit is already in `ALLOWED_SYSTEMD_UNITS`, then edit `/etc/linux-mcp-agent/server.env` and add its exact name to `MONITORED_SYSTEMD_UNITS`:
 
@@ -187,7 +189,7 @@ Restart the MCP application to apply the configuration:
 sudo systemctl restart linux-mcp-agent.service
 ```
 
-The monitor never reads logs automatically, scans every systemd unit, executes shell commands or changes the host. It tracks only the configured thresholds and explicitly selected services. When a service is unavailable, the planner may recommend a proposal-only start or restart only if the exact unit is in the matching administrator allowlist. For disk incidents, it may recommend a read-only preview of old rotated logs in an exact configured directory. The AI planner never executes changes; every mutating action requires the root-only CLI approval procedure above.
+The monitor and AI triage worker never read logs automatically, scan every systemd unit, execute shell commands or change the host. The worker sends only allowlisted telemetry and a deterministic plan to the selected model, processes one incident at a time, and bounds retries. When a service is unavailable, the planner may recommend a proposal-only start or restart only if the exact unit is in the matching administrator allowlist. For disk incidents, it may recommend a read-only preview of old rotated logs in an exact configured directory. Automatic AI analysis never creates a proposal or executes changes; every mutating action requires an explicit user request and the root-only CLI approval procedure above.
 
 To pause background checks without removing settings, set `MONITOR_ENABLED=false` and restart the MCP application. The incident history is retained.
 
