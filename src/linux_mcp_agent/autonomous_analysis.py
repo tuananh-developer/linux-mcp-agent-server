@@ -14,11 +14,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
+from linux_mcp_agent.config import Settings
 from linux_mcp_agent.credential_vault import CredentialVault, CredentialVaultError
 from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.provider_gateway import ProviderGateway, ProviderSettings
 from linux_mcp_agent.remediation_planner import build_remediation_plan
-from linux_mcp_agent.config import Settings
 
 logger = logging.getLogger(__name__)
 _RETRY_DELAYS_SECONDS = (300, 900)
@@ -133,6 +133,8 @@ async def analyze_one_pending_incident(
         return False
     previous = selected.get("autoAnalysis")
     previous_attempts = previous.get("attempts", 0) if isinstance(previous, dict) else 0
+    if type(previous_attempts) is not int or previous_attempts < 0:
+        previous_attempts = 0
     attempts = min(previous_attempts + 1, 3)
     provider = str(config.get("provider", "unknown"))
     model = str(config.get("model", "unknown"))
