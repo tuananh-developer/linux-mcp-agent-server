@@ -242,3 +242,71 @@ def test_restart_executor_uses_fixed_argv_and_verifies_active(
     assert calls[1][0] == [
         "/usr/bin/systemctl", "is-active", "linux-mcp-agent-recovery-demo.service",
     ]
+
+
+def test_loads_expanded_recovery_policy(tmp_path: Path) -> None:
+    path = tmp_path / "policy.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "allowed_restart_units": ["demo-restart.service"],
+                "allowed_start_units": ["demo-start.service"],
+                "allowed_log_cleanup_dirs": ["/var/log/demo-app"],
+                "log_cleanup_min_age_days": 45,
+                "max_log_cleanup_files": 25,
+                "request_ttl_seconds": 600,
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o640)
+
+    policy = remediation.load_remediation_policy(path)
+    assert policy.allowed_restart_units == ("demo-restart.service",)
+    assert policy.allowed_start_units == ("demo-start.service",)
+    assert policy.allowed_log_cleanup_dirs == ("/var/log/demo-app",)
+    assert policy.log_cleanup_min_age_days == 45
+    assert policy.max_log_cleanup_files == 25
+
+
+@pytest.mark.parametrize("directory", ["/", "/var/log", "/var/log/journal", "/var/log/journal/system"])
+def test_policy_rejects_broad_or_sensitive_log_cleanup_directories(
+    tmp_path: Path,
+    directory: str,
+) -> None:
+    path = tmp_path / "policy.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "allowed_restart_units": [],
+                "allowed_log_cleanup_dirs": [directory],
+                "request_ttl_seconds": 300,
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o640)
+    with pytest.raises(remediation.RemediationError, match="application directories"):
+        remediation.load_remediation_policy(path)
+
+
+def test_policy_rejects_unsafe_cleanup_limits(tmp_path: Path) -> None:
+    path = tmp_path / "policy.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "allowed_restart_units": [],
+                "allowed_log_cleanup_dirs": ["/var/log/demo-app"],
+                "log_cleanup_min_age_days": 2,
+                "max_log_cleanup_files": 100,
+                "request_ttl_seconds": 300,
+            }
+        ),
+        encoding="utf-8",
+    )
+    path.chmod(0o640)
+    with pytest.raises(remediation.RemediationError, match="min_age_days"):
+        remediation.load_remediation_policy(path)
