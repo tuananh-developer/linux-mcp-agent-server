@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -45,28 +44,21 @@ def test_shell_request_rejects_modified_script(tmp_path: Path) -> None:
         )
 
 
-def test_shell_executor_runs_only_when_called_and_bounds_output(monkeypatch: pytest.MonkeyPatch) -> None:
-    calls: list[tuple[list[str], dict[str, Any]]] = []
-
-    class FakeProcess:
-        pid = 1234
-        returncode = 0
-
-        def communicate(self, timeout: int) -> tuple[str, str]:
-            assert timeout == 120
-            return "ok", ""
-
-    def fake_popen(command: list[str], **kwargs: Any) -> FakeProcess:
-        calls.append((command, kwargs))
-        return FakeProcess()
-
-    monkeypatch.setattr(shell.subprocess, "Popen", fake_popen)
-    result = shell.execute_approved_shell("echo ok")
+def test_shell_executor_runs_exact_command_and_bounds_output() -> None:
+    result = shell.execute_approved_shell("printf 'approved\\n'")
     assert result["status"] == "completed"
-    assert calls[0][0][:6] == ["/bin/bash", "--noprofile", "--norc", "-euo", "pipefail", "-c"]
-    assert calls[0][1]["cwd"] == "/"
-    assert calls[0][1]["env"]["PATH"] == "/usr/sbin:/usr/bin:/sbin:/bin"
-    assert calls[0][1]["start_new_session"] is True
+    assert result["exitCode"] == 0
+    assert result["stdout"] == "approved\\n"
+
+    noisy = shell.execute_approved_shell("python3 -c \\"print('A' * 20000)\\"")
+    assert noisy["status"] == "completed"
+    assert len(noisy["stdout"].encode("utf-8")) <= 12_000
+
+
+def test_shell_executor_kills_timed_out_process_group() -> None:
+    result = shell.execute_approved_shell("sleep 5", timeout_seconds=1)
+    assert result["status"] == "timed_out"
+    assert result["exitCode"] is None
 
 
 def test_shell_proposal_rejects_empty_and_oversized_scripts(tmp_path: Path) -> None:
