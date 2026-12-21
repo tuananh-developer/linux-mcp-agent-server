@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import time
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -23,6 +24,15 @@ from linux_mcp_agent.remediation_planner import build_remediation_plan
 logger = logging.getLogger(__name__)
 _RETRY_DELAYS_SECONDS = (300, 900)
 _MAX_INCIDENT_SUMMARY_CHARS = 4000
+
+
+def _contains_tool_call_markup(value: str) -> bool:
+    """Reject textual tool-call protocols emitted as plain assistant content."""
+    return re.search(
+        r"<\\s*/?\\s*(?:tool_call|tool_calls|function_call)\\b",
+        value,
+        flags=re.IGNORECASE,
+    ) is not None
 
 
 def _config_store(settings: Settings) -> AutoAnalysisConfigStore:
@@ -173,7 +183,12 @@ async def analyze_one_pending_incident(
         answer = message.get("content")
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("AI provider returned an empty automatic-analysis response.")
-        answer = answer.strip()[:_MAX_INCIDENT_SUMMARY_CHARS]
+        answer = answer.strip()
+        if _contains_tool_call_markup(answer):
+            raise RuntimeError(
+                "AI provider returned textual tool-call markup during read-only automatic analysis."
+            )
+        answer = answer[:_MAX_INCIDENT_SUMMARY_CHARS]
         payload = {
             "status": "complete",
             "provider": provider,
