@@ -135,7 +135,7 @@ async def test_failed_background_analysis_is_bounded_and_retried_later(
     monkeypatch.setattr(
         CredentialVault,
         "from_environment",
-        classmethod(lambda _cls: cast(Any, FakeVault())),
+        cast(Any, classmethod(lambda _cls: FakeVault())),
     )
 
     async def invalid_tool_call(
