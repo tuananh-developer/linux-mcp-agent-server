@@ -229,9 +229,8 @@ def build_mcp_server(settings: Settings) -> MCPServer:
     ) -> dict[str, Any]:
         """Execute one exact pending shell proposal after explicit admin-scope Dashboard approval."""
         token = get_access_token() if settings.auth_mode == "keycloak" else None
-        scopes = getattr(token, "scopes", ()) if token is not None else ()
-        if "mcp.remediate.approve" not in scopes:
-            raise ToolError("INSUFFICIENT_SCOPE: shell execution requires mcp.remediate.approve")
+        if token is None or token.subject not in settings.remediation_approver_subjects:
+            raise ToolError("FORBIDDEN: this Keycloak account is not listed in MCP_REMEDIATION_APPROVER_SUBJECTS")
         if len(request_id) != 32 or any(ch not in "0123456789abcdef" for ch in request_id):
             raise ToolError("Invalid shell remediation request ID")
         if len(script_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in script_sha256):
