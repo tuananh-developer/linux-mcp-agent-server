@@ -291,6 +291,20 @@ class IncidentStore:
             ):
                 raise ValueError("Invalid automatic-analysis result")
             safe.update({"analysis": answer, "analyzedAt": analyzed_at})
+            proposed_script = analysis.get("proposedScript")
+            if proposed_script is not None:
+                if (
+                    not isinstance(proposed_script, str)
+                    or not proposed_script.strip()
+                    or len(proposed_script.encode("utf-8")) > 12_000
+                    or "\\x00" in proposed_script
+                    or any(
+                        ord(character) < 32 and character not in "\\n\\t"
+                        for character in proposed_script
+                    )
+                ):
+                    raise ValueError("Invalid automatic shell proposal")
+                safe["proposedScript"] = proposed_script
         else:
             error = analysis.get("error")
             retry_at = analysis.get("retryAt", 0)
