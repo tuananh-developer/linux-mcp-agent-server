@@ -6,8 +6,8 @@ The automatic incident worker may attach one optional fenced `bash`/`sh` block t
 
 1. The incident card displays the complete proposal. Read the entire script before proceeding.
 2. **Create request** stores the exact script, reason, requester, expiry and SHA-256 under the service-private remediation request directory.
-3. **Duyệt và thực thi bằng quyền root** asks for browser confirmation and calls the `approve_shell_remediation` MCP tool.
-4. The application checks the signed-in Keycloak subject against `MCP_REMEDIATION_APPROVER_SUBJECTS` and invokes only the root CLI's `approve-shell` subcommand through non-interactive sudo. The root CLI independently introspects the original access token against Keycloak and checks the same subject allowlist; it does not trust the application's scope decision.
+3. **Duyệt và thực thi bằng quyền root** asks for browser confirmation, then the Dashboard sends a same-origin HTTPS request directly to `/dashboard/api/remediation/approve`. The approval endpoint is deliberately an HTTP route, not an MCP tool, so the Chat/agent cannot invoke it as a tool.
+4. The endpoint validates the browser Origin, Keycloak bearer token and allowlisted subject. It invokes only the root CLI's `approve-shell` subcommand through non-interactive sudo. The root CLI independently introspects the original token against Keycloak and checks the same subject allowlist; it does not trust the application's authorization decision.
 5. The root CLI asks the host systemd manager to launch a short-lived root unit outside the MCP service's filesystem sandbox. That unit re-reads the request, verifies the request owner, permissions, expiry, one-time state and exact SHA-256, then executes the stored script and records its hash, exit code and bounded output in the root-owned remediation audit log.
 
 A script is executed by Bash as root. This is deliberately general-purpose, not a sandbox: an approved script can change system configuration, install packages, restart services, or destroy data. Never approve a script you have not reviewed.
