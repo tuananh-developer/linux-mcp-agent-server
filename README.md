@@ -52,6 +52,9 @@ The server exposes:
 | Tool | `get_active_incidents` | Active/resolved incidents detected by the background monitor |
 | Tool | `plan_incident_remediation` | Evidence-based recommendations; never executes changes |
 | Tool | `request_service_restart` | Create a pending, administrator-approved restart proposal for an exact allowlisted service |
+| Tool | `request_service_start` | Create a pending, administrator-approved start proposal for an exact allowlisted service |
+| Tool | `preview_rotated_log_cleanup` | Preview eligible old rotated logs in one exact allowlisted directory; read-only |
+| Tool | `request_log_cleanup` | Create a pending, administrator-approved proposal to remove bounded old rotated logs |
 | Resource | `linux://system/summary` | High-level JSON system and network summary |
 | Prompt | `health_check` | Safe, read-only health-check instructions |
 
@@ -75,7 +78,7 @@ sudo /opt/linux-mcp-agent-server/.venv/bin/python \
   /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve REQUEST_ID
 ```
 
-Approval requires typing the exact service restart phrase. Requests expire, are single-use, and are recorded in the root-owned audit log at `/var/log/linux-mcp-agent/remediation.jsonl`. The default restart allowlist is empty. See [docs/13_installation.md](docs/13_installation.md#guarded-service-recovery) before enabling it. A safe loopback-only demo service is included.
+Approval requires typing an exact action-specific phrase. Requests expire, are single-use, and are recorded in the root-owned audit log at `/var/log/linux-mcp-agent/remediation.jsonl`. Service start/restart allowlists and log-cleanup directories default to empty. Log cleanup is limited to old rotated files in exact root-owned application directories and is irreversible. Process killing and arbitrary file deletion are not exposed. See [docs/13_installation.md](docs/13_installation.md#guarded-service-recovery) before enabling recovery. A safe loopback-only demo service is included.
 
 ## Architecture
 
