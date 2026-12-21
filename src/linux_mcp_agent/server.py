@@ -22,6 +22,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from linux_mcp_agent.agent import agent_routes
+from linux_mcp_agent.autonomous_analysis import autonomous_analysis_loop
 from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
 from linux_mcp_agent.config import Settings
 from linux_mcp_agent.dashboard import dashboard_routes
@@ -299,13 +300,20 @@ def build_asgi_app(settings: Settings) -> Starlette:
         # Mounting an MCP ASGI app disables its built-in lifespan; the host app must
         # own the session manager or the first Streamable HTTP request fails.
         async with mcp.session_manager.run():
-            monitor_task = asyncio.create_task(monitor_loop(settings))
+            incident_store = IncidentStore(settings.monitor_incidents_dir)
+            monitor_task = asyncio.create_task(monitor_loop(settings, incident_store))
+            analysis_task = asyncio.create_task(
+                autonomous_analysis_loop(settings, incident_store)
+            )
             try:
                 yield
             finally:
                 monitor_task.cancel()
+                analysis_task.cancel()
                 with suppress(asyncio.CancelledError):
                     await monitor_task
+                with suppress(asyncio.CancelledError):
+                    await analysis_task
 
     # Keep health checks outside the MCP bearer-auth sub-application and before Mount("/").
     return Starlette(
