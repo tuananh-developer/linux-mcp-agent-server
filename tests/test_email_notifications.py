@@ -222,3 +222,45 @@ def test_resolved_incident_without_prior_notification_is_not_backfilled(
     sent = install_fake_smtp(monkeypatch)
     process_email_notifications_once(make_app_settings(tmp_path), store, make_smtp_settings(), now=100)
     assert sent == []
+
+def test_email_worker_sends_at_most_one_message_per_cycle(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    store, _first_incident_id = make_incident_store(tmp_path)
+    store.reconcile([
+        {
+            "fingerprint": "threshold:memory:",
+            "severity": "warning",
+            "category": "memory_threshold",
+            "title": "Memory above threshold",
+            "summary": "Configured memory threshold exceeded.",
+            "evidence": {"metric": "memory", "currentPercent": 95, "thresholdPercent": 90},
+        },
+        {
+            "fingerprint": "threshold:disk:/var",
+            "severity": "warning",
+            "category": "disk_threshold",
+            "title": "Disk usage above threshold on /var",
+            "summary": "Configured disk threshold exceeded.",
+            "evidence": {
+                "metric": "disk",
+                "mountPoint": "/var",
+                "currentPercent": 92,
+                "thresholdPercent": 85,
+            },
+        },
+    ])
+    sent = install_fake_smtp(monkeypatch)
+    settings = make_app_settings(tmp_path)
+    smtp_settings = make_smtp_settings()
+
+    process_email_notifications_once(settings, store, smtp_settings, now=100)
+    assert len(sent) == 1
+
+    process_email_notifications_once(settings, store, smtp_settings, now=110)
+    assert len(sent) == 2
+
+    process_email_notifications_once(settings, store, smtp_settings, now=120)
+    assert len(sent) == 3
+
