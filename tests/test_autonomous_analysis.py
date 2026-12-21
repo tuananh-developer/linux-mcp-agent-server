@@ -273,6 +273,7 @@ async def test_completed_incident_without_script_is_reanalyzed_with_read_only_co
     )
     assert "command chẩn đoán chỉ đọc" in result["analysis"]
 
+
 @pytest.mark.asyncio
 async def test_failed_approved_command_generates_next_proposal_without_executing(
     monkeypatch: pytest.MonkeyPatch,
@@ -346,6 +347,14 @@ async def test_failed_approved_command_generates_next_proposal_without_executing
             log_cleanup_min_age_days=30,
         ),
     )
+    from linux_mcp_agent.autonomous_analysis import _sanitize_execution_output
+
+    sanitized = _sanitize_execution_output(
+        "api_key=sk-12345678901234567890 Bearer abcdefghijklmnopqrstuvwxyz123456"
+    )
+    assert "sk-12345678901234567890" not in sanitized
+    assert "abcdefghijklmnopqrstuvwxyz123456" not in sanitized
+
     result = await analyze_remediation_execution(
         settings,
         incidents,

@@ -470,7 +470,6 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
             )
 
 
-
     async def remediation_followup(request: Request) -> JSONResponse:
         """Use an approved command's result to create, never execute, the next proposal."""
         if (denied := await authorize(request)) is not None:
