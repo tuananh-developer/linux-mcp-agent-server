@@ -55,7 +55,19 @@ requestButton.addEventListener('click',async()=>{
 requestButton.disabled=true;requestStatus.textContent='Đang tạo yêu cầu…';
 try{
 const result=await client.callTool('request_shell_remediation',{script:ai.proposedScript,reason:'AI đề xuất sửa sự cố: '+String(incident.title||incident.category||'Linux incident').slice(0,300)});
-requestStatus.textContent='Đã tạo yêu cầu '+String(result.requestId||'')+'. Chưa chạy lệnh. Trên máy chủ, root cần xem bằng: sudo /opt/linux-mcp-agent-server/scripts/remediation-admin.py list rồi duyệt đúng SHA-256.';
+requestStatus.textContent='Đã tạo yêu cầu '+String(result.requestId||'')+'. Script chưa chạy. Chỉ bấm tiếp nếu đã đọc và chấp nhận toàn bộ lệnh sẽ chạy với quyền root.';
+const approveButton=document.createElement('button');approveButton.type='button';approveButton.textContent='Duyệt và thực thi bằng quyền root';
+approveButton.addEventListener('click',async()=>{
+if(!window.confirm('Xác nhận chạy chính xác script SHA-256 '+String(result.scriptSha256||'')+' với quyền root? Script có thể thay đổi hoặc phá hỏng hệ thống.'))return;
+approveButton.disabled=true;requestStatus.textContent='Đang chờ root executor…';
+try{
+const execution=await client.callTool('approve_shell_remediation',{request_id:result.requestId,script_sha256:result.scriptSha256});
+requestStatus.textContent='Kết quả: '+String(execution.status||'unknown')+' · exit code '+String(execution.exitCode??'n/a')+' · Request '+String(execution.requestId||result.requestId);
+if(execution.stdout)requestStatus.textContent+=' · stdout: '+String(execution.stdout).slice(0,1500);
+if(execution.stderr)requestStatus.textContent+=' · stderr: '+String(execution.stderr).slice(0,1500);
+}catch(error){requestStatus.textContent='Không thực thi được: '+errorText(error);approveButton.disabled=false;}
+});
+proposal.append(approveButton);
 }catch(error){requestStatus.textContent='Không tạo được yêu cầu: '+errorText(error);requestButton.disabled=false;}
 });
 proposal.append(proposalTitle,code,requestButton,requestStatus);row.append(proposal);
