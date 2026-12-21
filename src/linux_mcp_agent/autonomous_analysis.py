@@ -379,7 +379,7 @@ def _parse_remediation_followup(
         next_script = block.group(1)
         analysis = (answer[:block.start()] + answer[block.end():]).strip()
 
-    next_script = next_script.replace("\\r\\n", "\\n").replace("\\r", "\\n").strip()
+    next_script = next_script.replace("\r\n", "\n").replace("\r", "\n").strip()
     if (
         not next_script
         or len(next_script.encode("utf-8")) > 12_000
