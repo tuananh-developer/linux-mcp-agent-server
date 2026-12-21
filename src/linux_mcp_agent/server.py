@@ -414,7 +414,7 @@ def build_asgi_app(settings: Settings) -> Starlette:
             return JSONResponse({"error": detail}, status_code=502)
         if not isinstance(result, dict):
             return JSONResponse({"error": "The privileged helper returned an invalid result."}, status_code=502)
-        return JSONResponse(result, status_code=200 if result.get("status") == "completed" else 409)
+        return JSONResponse(result)
 
     # Keep health checks outside the MCP bearer-auth sub-application and before Mount("/").
     return Starlette(
