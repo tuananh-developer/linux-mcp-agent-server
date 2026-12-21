@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-only approval CLI for pending Linux MCP service restart requests."""
+"""Root-only approval CLI for bounded Linux MCP recovery proposals."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import stat
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -21,6 +21,13 @@ from linux_mcp_agent.remediation import (
     load_remediation_policy,
     load_service_restart_request,
     restart_service_and_verify,
+)
+from linux_mcp_agent.remediation_actions import (
+    cleanup_rotated_logs,
+    load_log_cleanup_request,
+    load_service_start_request,
+    preview_rotated_log_cleanup,
+    start_service_and_verify,
 )
 
 POLICY_FILE = Path("/etc/linux-mcp-agent/remediation-policy.json")
@@ -42,8 +49,10 @@ def require_root_directory(path: Path) -> None:
     except OSError as exc:
         raise RemediationError(f"Required administrator directory is missing: {path}") from exc
     if (
-        not stat.S_ISDIR(metadata.st_mode) or stat.S_ISLNK(metadata.st_mode)
-        or metadata.st_uid != 0 or stat.S_IMODE(metadata.st_mode) & 0o022
+        not stat.S_ISDIR(metadata.st_mode)
+        or stat.S_ISLNK(metadata.st_mode)
+        or metadata.st_uid != 0
+        or stat.S_IMODE(metadata.st_mode) & 0o022
     ):
         raise RemediationError(f"Administrator directory is not root-owned or is writable by others: {path}")
 
@@ -55,8 +64,10 @@ def load_context() -> tuple[Any, int]:
     require_root_directory(AUDIT_DIR)
     request_dir_stat = REQUESTS_DIR.lstat()
     if (
-        not stat.S_ISDIR(request_dir_stat.st_mode) or stat.S_ISLNK(request_dir_stat.st_mode)
-        or request_dir_stat.st_uid != service_uid or stat.S_IMODE(request_dir_stat.st_mode) & 0o077
+        not stat.S_ISDIR(request_dir_stat.st_mode)
+        or stat.S_ISLNK(request_dir_stat.st_mode)
+        or request_dir_stat.st_uid != service_uid
+        or stat.S_IMODE(request_dir_stat.st_mode) & 0o077
     ):
         raise RemediationError("The request directory is not private to the MCP service account")
     return policy, service_uid
@@ -78,7 +89,7 @@ def claim_request(request_id: str, outcome: str) -> None:
             {"requestId": request_id, "outcome": outcome, "claimedAt": datetime.now(UTC).isoformat()},
             stream,
         )
-        stream.write("\n")
+        stream.write("\\n")
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -92,14 +103,15 @@ def append_audit(record: dict[str, Any]) -> None:
     try:
         metadata = os.fstat(descriptor)
         if (
-            not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_uid != 0
             or stat.S_IMODE(metadata.st_mode) & 0o022
         ):
             raise RemediationError("The remediation audit log is not protected")
         with os.fdopen(descriptor, "a", encoding="utf-8") as stream:
             descriptor = -1
             fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
-            stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+            stream.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\\n")
             stream.flush()
             os.fsync(stream.fileno())
             fcntl.flock(stream.fileno(), fcntl.LOCK_UN)
@@ -108,99 +120,205 @@ def append_audit(record: dict[str, Any]) -> None:
             os.close(descriptor)
 
 
-def audit_record(request_id: str, unit: str, outcome: str) -> dict[str, Any]:
+def audit_record(
+    request_id: str,
+    action: str,
+    target: str,
+    outcome: str,
+    **details: Any,
+) -> dict[str, Any]:
     return {
         "timestamp": datetime.now(UTC).isoformat(timespec="seconds"),
         "requestId": request_id,
-        "action": "restart_service",
-        "unit": unit,
+        "action": action,
+        "target": target,
         "outcome": outcome,
         "actorUid": os.geteuid(),
+        **details,
     }
 
 
-def load_request(
-    request_id: str,
-    policy: Any,
-    service_uid: int,
-    *,
-    allow_expired: bool = False,
-) -> dict[str, Any]:
-    return load_service_restart_request(
-        request_id,
-        REQUESTS_DIR,
-        allowed_units=policy.allowed_restart_units,
-        expected_owner_uid=service_uid,
-        ttl_seconds=policy.request_ttl_seconds,
-        allow_expired=allow_expired,
+def load_any_request(request_id: str, policy: Any, service_uid: int) -> dict[str, Any]:
+    loaders: tuple[Callable[[], dict[str, Any]], ...] = (
+        lambda: load_service_restart_request(
+            request_id,
+            REQUESTS_DIR,
+            allowed_units=policy.allowed_restart_units,
+            expected_owner_uid=service_uid,
+            ttl_seconds=policy.request_ttl_seconds,
+            allow_expired=True,
+        ),
+        lambda: load_service_start_request(
+            request_id,
+            REQUESTS_DIR,
+            allowed_units=policy.allowed_start_units,
+            expected_owner_uid=service_uid,
+            ttl_seconds=policy.request_ttl_seconds,
+        ),
+        lambda: load_log_cleanup_request(
+            request_id,
+            REQUESTS_DIR,
+            allowed_directories=policy.allowed_log_cleanup_dirs,
+            minimum_age_days=policy.log_cleanup_min_age_days,
+            expected_owner_uid=service_uid,
+            ttl_seconds=policy.request_ttl_seconds,
+        ),
     )
+    for loader in loaders:
+        try:
+            return loader()
+        except (RemediationError, OSError, ValueError):
+            continue
+    raise RemediationError("The request is invalid, expired, already processed, or no longer allowlisted")
+
+
+def format_request(request: dict[str, Any]) -> tuple[str, str]:
+    action = request["action"]
+    if action in {"restart_service", "start_service"}:
+        verb = "restart" if action == "restart_service" else "start"
+        return verb, request["unit"]
+    return "cleanup rotated logs", request["directory"]
 
 
 def list_requests(policy: Any, service_uid: int) -> int:
     shown = 0
     for path in sorted(REQUESTS_DIR.glob("*.json")):
         request_id = path.stem
-        if is_processed(request_id):
+        if not request_id or is_processed(request_id):
             continue
         try:
-            request = load_request(request_id, policy, service_uid, allow_expired=True)
+            request = load_any_request(request_id, policy, service_uid)
         except (RemediationError, OSError):
             continue
+        action, target = format_request(request)
+        if request["action"] == "cleanup_rotated_logs":
+            details = f"older_than={request['olderThanDays']}d"
+        else:
+            details = f"expires={request['expiresAt']}"
         print(
-            f"{request_id}  {request['unit']}  expires={request['expiresAt']}  "
+            f"{request_id}  {action}  target={target}  {details}  "
             f"requester={request['requestedBy']}"
         )
         shown += 1
     if shown == 0:
-        print("No unprocessed requests.")
+        print("No valid unprocessed requests.")
     return 0
 
 
 def approve_request(request_id: str, policy: Any, service_uid: int) -> int:
-    request = load_request(request_id, policy, service_uid)
+    request = load_any_request(request_id, policy, service_uid)
+    action = request["action"]
+    verb, target = format_request(request)
     print(f"Request:  {request_id}")
-    print(f"Action:   restart {request['unit']}")
+    print(f"Action:   {verb}")
+    print(f"Target:   {target}")
     print(f"Reason:   {request['reason']}")
     print(f"Asked by: {request['requestedBy']}")
     print(f"Expires:  {request['expiresAt']}")
-    confirmation = input(f"To approve this exact action, type RESTART {request['unit']}: ")
-    if confirmation != f"RESTART {request['unit']}":
-        print("Approval cancelled; no service action was executed.")
+
+    if action == "cleanup_rotated_logs":
+        preview = preview_rotated_log_cleanup(
+            request["directory"],
+            request["olderThanDays"],
+            allowed_directories=policy.allowed_log_cleanup_dirs,
+            minimum_age_days=policy.log_cleanup_min_age_days,
+            expected_owner_uid=0,
+        )
+        print(f"Eligible files: {preview['candidateCount']} (limit {policy.max_log_cleanup_files})")
+        print(f"Total size:     {preview['totalBytes']} bytes")
+        for name in preview["sampleNames"]:
+            print(f"  - {name}")
+        if preview["candidateCount"] == 0:
+            print("No eligible rotated log files; nothing was changed.")
+            return 0
+        if preview["candidateCount"] > policy.max_log_cleanup_files:
+            raise RemediationError("The preview exceeds the administrator file limit; narrow the cleanup scope")
+        confirmation = input(
+            f"To approve this exact cleanup, type CLEANUP {target} OLDER_THAN {request['olderThanDays']} DAYS: "
+        )
+    elif action == "start_service":
+        confirmation = input(f"To approve this exact action, type START {target}: ")
+    else:
+        confirmation = input(f"To approve this exact action, type RESTART {target}: ")
+
+    expected = (
+        f"CLEANUP {target} OLDER_THAN {request['olderThanDays']} DAYS"
+        if action == "cleanup_rotated_logs"
+        else f"START {target}" if action == "start_service" else f"RESTART {target}"
+    )
+    if confirmation != expected:
+        print("Approval cancelled; no action was executed.")
         return 2
 
     claim_request(request_id, "approval_started")
-    append_audit(audit_record(request_id, request["unit"], "approval_started"))
-    result = restart_service_and_verify(request["unit"], allowed_units=policy.allowed_restart_units)
-    append_audit(audit_record(request_id, request["unit"], result["status"]))
-    if result["verifiedActive"]:
-        print(f"Verified: {request['unit']} is active.")
+    append_audit(audit_record(request_id, action, target, "approval_started"))
+
+    if action == "cleanup_rotated_logs":
+        result = cleanup_rotated_logs(
+            request["directory"],
+            request["olderThanDays"],
+            allowed_directories=policy.allowed_log_cleanup_dirs,
+            minimum_age_days=policy.log_cleanup_min_age_days,
+            maximum_files=policy.max_log_cleanup_files,
+            expected_owner_uid=0,
+        )
+        append_audit(
+            audit_record(
+                request_id,
+                action,
+                target,
+                result["status"],
+                deletedFiles=result["deletedFiles"],
+                deletedBytes=result["deletedBytes"],
+            )
+        )
+        print(
+            f"Cleanup completed: deleted {result['deletedFiles']} rotated log files "
+            f"({result['deletedBytes']} bytes)."
+        )
         return 0
-    print(f"Restart was not verified ({result['status']}). Inspect systemd and the service journal.")
+
+    if action == "start_service":
+        result = start_service_and_verify(
+            target,
+            allowed_units=policy.allowed_start_units,
+        )
+    else:
+        result = restart_service_and_verify(
+            target,
+            allowed_units=policy.allowed_restart_units,
+        )
+    append_audit(audit_record(request_id, action, target, result["status"]))
+    if result["verifiedActive"]:
+        print(f"Verified: {target} is active.")
+        return 0
+    print(f"Service action was not verified ({result['status']}). Inspect systemd and the service journal.")
     return 1
 
 
 def reject_request(request_id: str, policy: Any, service_uid: int) -> int:
-    request = load_request(request_id, policy, service_uid, allow_expired=True)
-    print(f"Request: {request_id} — restart {request['unit']}")
+    request = load_any_request(request_id, policy, service_uid)
+    action, target = format_request(request)
+    print(f"Request: {request_id} — {action} {target}")
     confirmation = input(f"To reject this request, type REJECT {request_id}: ")
     if confirmation != f"REJECT {request_id}":
         print("Rejection cancelled.")
         return 2
     claim_request(request_id, "rejected")
-    append_audit(audit_record(request_id, request["unit"], "rejected"))
-    print("Request rejected; no service action was executed.")
+    append_audit(audit_record(request_id, request["action"], target, "rejected"))
+    print("Request rejected; no action was executed.")
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Approve or reject Linux MCP service-recovery proposals (root only)."
+        description="Approve or reject bounded Linux MCP recovery proposals (root only)."
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("list", help="List pending service-restart proposals")
-    approve = commands.add_parser("approve", help="Approve one exact service restart")
+    commands.add_parser("list", help="List valid pending recovery proposals")
+    approve = commands.add_parser("approve", help="Approve one exact recovery action")
     approve.add_argument("request_id")
-    reject = commands.add_parser("reject", help="Reject one pending proposal")
+    reject = commands.add_parser("reject", help="Reject one pending recovery proposal")
     reject.add_argument("request_id")
     args = parser.parse_args()
 
