@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from email.message import EmailMessage
 from email.utils import parseaddr
-from typing import Any
+from typing import Any, cast
 
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
 from linux_mcp_agent.config import Settings
@@ -155,13 +155,18 @@ def _safe_evidence(incident: dict[str, Any]) -> list[str]:
 
 def _plan_lines(plan: dict[str, Any]) -> list[str]:
     lines = [str(plan.get("diagnosis", "No deterministic diagnosis is available."))[:1000]]
-    recommendations = plan.get("recommendations", [])
-    if isinstance(recommendations, list):
-        for index, item in enumerate(recommendations[:5], start=1):
-            if not isinstance(item, dict):
-                continue
-            title = str(item.get("title", "Review the incident"))[:300]
-            risk = str(item.get("risk", "unknown"))[:32]
+    recommendations_value = plan.get("recommendations", [])
+    recommendations = (
+        cast(list[object], recommendations_value)
+        if isinstance(recommendations_value, list)
+        else []
+    )
+    for index, raw_item in enumerate(recommendations[:5], start=1):
+        if not isinstance(raw_item, dict):
+            continue
+        item = cast(dict[str, Any], raw_item)
+        title = str(item.get("title", "Review the incident"))[:300]
+        risk = str(item.get("risk", "unknown"))[:32]
             approval = " — requires administrator approval" if item.get("requiresApproval") is True else ""
             lines.append(f"{index}. {title} (risk: {risk}){approval}")
             reason = item.get("reason")
@@ -210,8 +215,13 @@ def _build_email(
         "",
     ]
 
-    auto_analysis = incident.get("autoAnalysis")
-    if isinstance(auto_analysis, dict) and auto_analysis.get("status") == "complete":
+    auto_analysis_value = incident.get("autoAnalysis")
+    auto_analysis = (
+        cast(dict[str, Any], auto_analysis_value)
+        if isinstance(auto_analysis_value, dict)
+        else None
+    )
+    if auto_analysis is not None and auto_analysis.get("status") == "complete":
         analysis = auto_analysis.get("analysis")
         if isinstance(analysis, str):
             plain.extend([
@@ -222,7 +232,7 @@ def _build_email(
                 f"Analyzed at: {str(auto_analysis.get('analyzedAt', 'unknown'))[:64]}",
                 "",
             ])
-    elif isinstance(auto_analysis, dict) and auto_analysis.get("status") == "failed":
+    elif auto_analysis is not None and auto_analysis.get("status") == "failed":
         plain.extend([
             "AI automatic analysis:",
             "The AI provider has not completed the analysis. The deterministic plan above is available; check the dashboard for retry status.",
@@ -250,14 +260,19 @@ def _build_email(
     rows = "".join(
         f"<li>{html.escape(line)}</li>" for line in _safe_evidence(incident)
     ) or "<li>No allowlisted evidence fields were recorded.</li>"
-    recommendations = plan.get("recommendations", [])
+    recommendations_value = plan.get("recommendations", [])
+    recommendations = (
+        cast(list[object], recommendations_value)
+        if isinstance(recommendations_value, list)
+        else []
+    )
     recommendation_html = ""
-    if isinstance(recommendations, list):
-        for item in recommendations[:5]:
-            if not isinstance(item, dict):
-                continue
-            title_text = html.escape(str(item.get("title", "Review the incident"))[:300])
-            reason = html.escape(str(item.get("reason", ""))[:500])
+    for raw_item in recommendations[:5]:
+        if not isinstance(raw_item, dict):
+            continue
+        item = cast(dict[str, Any], raw_item)
+        title_text = html.escape(str(item.get("title", "Review the incident"))[:300])
+        reason = html.escape(str(item.get("reason", ""))[:500])
             approval = (
                 "<strong>Administrator approval required.</strong>"
                 if item.get("requiresApproval") is True
@@ -268,7 +283,7 @@ def _build_email(
         recommendation_html = "<li>No specific recovery action is available.</li>"
 
     ai_html = ""
-    if isinstance(auto_analysis, dict) and auto_analysis.get("status") == "complete":
+    if auto_analysis is not None and auto_analysis.get("status") == "complete":
         answer = auto_analysis.get("analysis")
         if isinstance(answer, str):
             ai_html = (
@@ -350,21 +365,29 @@ def process_email_notifications_once(
     """Send due incident alerts and, when needed, a follow-up with completed AI analysis."""
     timestamp = int(time.time()) if now is None else now
     ai_enabled = _automatic_analysis_enabled(settings)
-    incidents = store.list_incidents(status="all", limit=50)["incidents"]
+    incidents_value = store.list_incidents(status="all", limit=50)["incidents"]
+    incidents = cast(list[dict[str, Any]], incidents_value)
 
     for incident in incidents:
         incident_id = incident.get("incidentId")
         if not isinstance(incident_id, str):
             continue
         raw_state = incident.get("emailNotification")
-        state = dict(raw_state) if isinstance(raw_state, dict) else None
+        state: dict[str, Any] | None = (
+            cast(dict[str, Any], raw_state).copy()
+            if isinstance(raw_state, dict)
+            else None
+        )
 
         # Do not backfill emails for old resolved incidents when SMTP is enabled.
         if state is None:
             if incident.get("status") != "active":
                 continue
-            analysis = incident.get("autoAnalysis")
-            analysis_ready = isinstance(analysis, dict) and analysis.get("status") == "complete"
+            analysis_value = incident.get("autoAnalysis")
+            analysis_ready = (
+                isinstance(analysis_value, dict)
+                and cast(dict[str, Any], analysis_value).get("status") == "complete"
+            )
             state = {
                 "alertStatus": "pending",
                 "alertAttempts": 0,
@@ -401,8 +424,11 @@ def process_email_notifications_once(
                     allowed_log_cleanup_dirs=settings.allowed_log_cleanup_dirs,
                     log_cleanup_min_age_days=settings.log_cleanup_min_age_days,
                 )
-                analysis = incident.get("autoAnalysis")
-                included = isinstance(analysis, dict) and analysis.get("status") == "complete"
+                analysis_value = incident.get("autoAnalysis")
+                included = (
+                    isinstance(analysis_value, dict)
+                    and cast(dict[str, Any], analysis_value).get("status") == "complete"
+                )
                 message = _build_email(
                     smtp_settings, incident, plan, ai_enabled=ai_enabled
                 )
@@ -429,13 +455,18 @@ def process_email_notifications_once(
         # update when it completes (or reports terminal failure after bounded retries).
         if state.get("alertStatus") != "sent" or state.get("analysisStatus") not in {"waiting", "pending", "failed"}:
             continue
-        analysis = incident.get("autoAnalysis")
-        analysis_complete = isinstance(analysis, dict) and analysis.get("status") == "complete"
+        analysis_value = incident.get("autoAnalysis")
+        analysis = (
+            cast(dict[str, Any], analysis_value)
+            if isinstance(analysis_value, dict)
+            else None
+        )
+        analysis_complete = analysis is not None and analysis.get("status") == "complete"
         analysis_terminal_failure = (
-            isinstance(analysis, dict)
+            analysis is not None
             and analysis.get("status") == "failed"
             and analysis.get("attempts") == 3
-            and int(analysis.get("retryAt", 0)) == 0
+            and analysis.get("retryAt", 0) == 0
         )
         if not analysis_complete and not analysis_terminal_failure:
             continue
