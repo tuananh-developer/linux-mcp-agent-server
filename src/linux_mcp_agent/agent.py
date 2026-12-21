@@ -19,6 +19,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
+from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
 from linux_mcp_agent.config import ConfigurationError, Settings
 from linux_mcp_agent.credential_vault import PROVIDERS, CredentialVault, CredentialVaultError
 
@@ -246,6 +247,9 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
     guard = TransportSecurityMiddleware(security)
     provider_limit = asyncio.Semaphore(2)
     credential_vault = CredentialVault.from_environment()
+    auto_analysis_store = AutoAnalysisConfigStore(
+        settings.monitor_incidents_dir.parent / "auto-analysis.json"
+    )
 
     async def authorize(request: Request) -> JSONResponse | None:
         request.state.access_token = None
@@ -351,6 +355,109 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
             status_code = 413 if str(exc).startswith("Request vượt quá") else 400
             return JSONResponse({"error": str(exc)}, status_code=status_code, headers={"Cache-Control": "no-store"})
 
+    async def automatic_analysis_status(request: Request) -> JSONResponse:
+        if (denied := await authorize(request)) is not None:
+            return denied
+        if settings.auth_mode != "keycloak":
+            return JSONResponse(
+                {"error": "Automatic incident analysis requires Keycloak authentication."},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            subject = subject_for(request)
+            saved = auto_analysis_store.load()
+            if saved is None:
+                return JSONResponse(
+                    {"enabled": False, "managedByCurrentUser": False},
+                    headers={"Cache-Control": "no-store"},
+                )
+            if saved["subject"] != subject:
+                return JSONResponse(
+                    {"enabled": True, "managedByCurrentUser": False},
+                    headers={"Cache-Control": "no-store"},
+                )
+            return JSONResponse(
+                {
+                    "enabled": True,
+                    "managedByCurrentUser": True,
+                    "provider": saved["provider"],
+                    "model": saved["model"],
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        except (AgentError, AutoAnalysisConfigError) as exc:
+            return JSONResponse(
+                {"error": str(exc)}, status_code=400, headers={"Cache-Control": "no-store"}
+            )
+
+    async def configure_automatic_analysis(request: Request) -> JSONResponse:
+        if (denied := await authorize(request)) is not None:
+            return denied
+        if settings.auth_mode != "keycloak":
+            return JSONResponse(
+                {"error": "Automatic incident analysis requires Keycloak authentication."},
+                status_code=403,
+                headers={"Cache-Control": "no-store"},
+            )
+        try:
+            subject = subject_for(request)
+            payload = await read_json_body(request, 16_384)
+            enabled = payload.get("enabled")
+            if enabled is False:
+                auto_analysis_store.disable(subject)
+                return JSONResponse(
+                    {"enabled": False, "managedByCurrentUser": False},
+                    headers={"Cache-Control": "no-store"},
+                )
+            if enabled is not True:
+                raise AgentError("Trường enabled phải là true hoặc false.")
+            provider = payload.get("provider")
+            model = payload.get("model")
+            if not isinstance(provider, str) or provider not in {
+                "gemini", "openai", "openrouter", "anthropic", "ollama"
+            }:
+                raise AgentError("Nhà cung cấp AI không được hỗ trợ.")
+            raw_provider: dict[str, Any] = {"provider": provider, "model": model}
+            if provider == "ollama":
+                raw_provider["base_url"] = payload.get("base_url", "http://127.0.0.1:11434")
+            else:
+                if credential_vault is None:
+                    raise AgentError("Encrypted provider vault chưa được cấu hình.")
+                saved_credential = credential_vault.get(subject, provider)
+                if saved_credential is None:
+                    raise AgentError(
+                        "Hãy lưu API key đã mã hóa trên MCP Server trước khi bật tự động phân tích."
+                    )
+                raw_provider["api_key"] = saved_credential["api_key"]
+            provider_settings = ProviderSettings.from_payload(raw_provider)
+            gateway = ProviderGateway(provider_settings)
+            async with provider_limit:
+                test_result = await gateway.test_connection()
+            if test_result.get("available") is not True:
+                raise AgentError("AI provider chưa xác thực được model đã chọn.")
+            saved = auto_analysis_store.enable(
+                subject,
+                provider_settings.provider,
+                provider_settings.model,
+                base_url=provider_settings.base_url if provider_settings.provider == "ollama" else None,
+            )
+            return JSONResponse(
+                {
+                    "enabled": True,
+                    "managedByCurrentUser": True,
+                    "provider": saved["provider"],
+                    "model": saved["model"],
+                    "message": "Đã bật tự động phân tích sự cố mới.",
+                },
+                headers={"Cache-Control": "no-store"},
+            )
+        except (AgentError, AutoAnalysisConfigError, CredentialVaultError) as exc:
+            status_code = 413 if str(exc).startswith("Request vượt quá") else 400
+            return JSONResponse(
+                {"error": str(exc)}, status_code=status_code, headers={"Cache-Control": "no-store"}
+            )
+
     async def list_credentials(request: Request) -> JSONResponse:
         if (denied := await authorize(request)) is not None:
             return denied
@@ -379,9 +486,21 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
         if provider not in PROVIDERS:
             return JSONResponse({"error": "Provider không hợp lệ."}, status_code=400, headers={"Cache-Control": "no-store"})
         try:
-            deleted = credential_vault.delete(subject_for(request), provider)
+            subject = subject_for(request)
+            automation = auto_analysis_store.load()
+            if (
+                automation is not None
+                and automation["subject"] == subject
+                and automation["provider"] == provider
+            ):
+                return JSONResponse(
+                    {"error": "Hãy tắt tự động phân tích sự cố trước khi xóa API key đang sử dụng."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            deleted = credential_vault.delete(subject, provider)
             return JSONResponse({"deleted": deleted}, headers={"Cache-Control": "no-store"})
-        except (AgentError, CredentialVaultError) as exc:
+        except (AgentError, CredentialVaultError, AutoAnalysisConfigError) as exc:
             return JSONResponse({"error": str(exc)}, status_code=400, headers={"Cache-Control": "no-store"})
 
     async def chat(request: Request) -> JSONResponse:
@@ -412,6 +531,8 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
     return [
         Route("/agent/status", status, methods=["GET"]),
         Route("/agent/credentials", list_credentials, methods=["GET"]),
+        Route("/agent/automation", automatic_analysis_status, methods=["GET"]),
+        Route("/agent/automation", configure_automatic_analysis, methods=["POST"]),
         Route("/agent/credentials/{provider:str}", delete_credential, methods=["DELETE"]),
         Route("/agent/test", test_provider, methods=["POST"]),
         Route("/agent/chat", chat, methods=["POST"]),
