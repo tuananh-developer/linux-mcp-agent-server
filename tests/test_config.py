@@ -253,3 +253,30 @@ def test_settings_ignores_environment_overrides_for_privileged_remediation_paths
     settings = Settings.from_env()
     assert settings.remediation_policy_file == Path("/etc/linux-mcp-agent/remediation-policy.json")
     assert settings.remediation_requests_dir == Path("/var/lib/linux-mcp-agent/remediation/requests")
+
+
+def test_settings_expose_expanded_recovery_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def expanded_policy(_path: Path) -> RemediationPolicy:
+        return RemediationPolicy(
+            ("demo-restart.service",),
+            420,
+            ("demo-start.service",),
+            ("/var/log/demo-app",),
+            45,
+            25,
+        )
+
+    monkeypatch.setattr(config_module, "load_remediation_policy", expanded_policy)
+    monkeypatch.setenv(
+        "ALLOWED_SYSTEMD_UNITS",
+        "demo-restart.service,demo-start.service",
+    )
+    settings = Settings.from_env()
+    assert settings.allowed_restart_units == ("demo-restart.service",)
+    assert settings.allowed_start_units == ("demo-start.service",)
+    assert settings.allowed_log_cleanup_dirs == ("/var/log/demo-app",)
+    assert settings.log_cleanup_min_age_days == 45
+    assert settings.max_log_cleanup_files == 25
+    assert settings.remediation_request_ttl_seconds == 420
