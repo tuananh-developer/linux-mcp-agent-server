@@ -24,6 +24,7 @@ from linux_mcp_agent.remediation import (
     load_service_restart_request,
     restart_service_and_verify,
 )
+from linux_mcp_agent.shell_remediation import execute_approved_shell, load_shell_request
 from linux_mcp_agent.remediation_actions import (
     cleanup_rotated_logs,
     load_log_cleanup_request,
@@ -168,6 +169,7 @@ def load_any_request(request_id: str, policy: Any, service_uid: int) -> dict[str
             expected_owner_uid=service_uid,
             ttl_seconds=policy.request_ttl_seconds,
         ),
+        lambda: load_shell_request(request_id, REQUESTS_DIR, expected_owner_uid=service_uid, ttl_seconds=policy.request_ttl_seconds),
     )
     for loader in loaders:
         try:
