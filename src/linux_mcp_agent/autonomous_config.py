@@ -85,7 +85,7 @@ class AutoAnalysisConfigStore:
         subject = value.get("subject")
         provider = value.get("provider")
         model = value.get("model")
-        if not 1 <= len(subject) <= 255:
+        if not isinstance(subject, str) or not 1 <= len(subject) <= 255:
             raise AutoAnalysisConfigError("Automatic-analysis owner is invalid.")
         if not isinstance(provider, str) or provider not in _ALLOWED_PROVIDERS:
             raise AutoAnalysisConfigError("Automatic-analysis provider is invalid.")
@@ -194,7 +194,7 @@ class AutoAnalysisConfigStore:
         *,
         base_url: str | None = None,
     ) -> dict[str, Any]:
-        if not isinstance(subject, str) or not 1 <= len(subject) <= 255:
+        if not 1 <= len(subject) <= 255:
             raise AutoAnalysisConfigError("A valid Keycloak account is required.")
         value: dict[str, Any] = {
             "version": 1,
