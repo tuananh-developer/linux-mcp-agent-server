@@ -13,6 +13,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,7 @@ class IncidentStore:
 
     def __init__(self, directory: Path) -> None:
         self.directory = directory
+        self._lock = threading.RLock()
 
     def _ensure_directory(self) -> None:
         try:
@@ -137,6 +139,16 @@ class IncidentStore:
         *,
         now: datetime | None = None,
     ) -> list[dict[str, Any]]:
+        """Serialize monitor updates with background analysis metadata writes."""
+        with self._lock:
+            return self._reconcile_locked(findings, now=now)
+
+    def _reconcile_locked(
+        self,
+        findings: list[dict[str, Any]],
+        *,
+        now: datetime | None = None,
+    ) -> list[dict[str, Any]]:
         """Upsert current findings and close incidents that are no longer present."""
         if len(findings) > _MAX_FINDINGS_PER_CYCLE:
             raise IncidentStoreError("Too many findings in one monitoring cycle")
@@ -210,6 +222,12 @@ class IncidentStore:
     def list_incidents(
         self, *, status: str = "active", limit: int = 20
     ) -> dict[str, Any]:
+        with self._lock:
+            return self._list_incidents_locked(status=status, limit=limit)
+
+    def _list_incidents_locked(
+        self, *, status: str = "active", limit: int = 20
+    ) -> dict[str, Any]:
         if status not in {"active", "resolved", "all"}:
             raise ValueError("status must be active, resolved or all")
         if type(limit) is not int or not 1 <= limit <= 50:
@@ -235,11 +253,60 @@ class IncidentStore:
     def get_incident(self, incident_id: str) -> dict[str, Any]:
         if not _INCIDENT_ID_RE.fullmatch(incident_id):
             raise ValueError("Invalid incident ID")
-        self._ensure_directory()
-        record = self._read_record(self.directory / f"{incident_id}.json")
-        if record is None:
-            raise ValueError("Incident was not found or is not readable")
-        return self._public(record)
+        with self._lock:
+            self._ensure_directory()
+            record = self._read_record(self.directory / f"{incident_id}.json")
+            if record is None:
+                raise ValueError("Incident was not found or is not readable")
+            return self._public(record)
+
+    def update_auto_analysis(self, incident_id: str, analysis: dict[str, Any]) -> None:
+        """Atomically attach bounded, secret-free analysis metadata to one incident."""
+        if not _INCIDENT_ID_RE.fullmatch(incident_id):
+            raise ValueError("Invalid incident ID")
+        if not isinstance(analysis, dict) or analysis.get("status") not in {"complete", "failed"}:
+            raise ValueError("Invalid automatic-analysis record")
+        status = analysis["status"]
+        provider = analysis.get("provider")
+        model = analysis.get("model")
+        attempts = analysis.get("attempts")
+        if (
+            not isinstance(provider, str) or len(provider) > 24
+            or not isinstance(model, str) or len(model) > 128
+            or type(attempts) is not int or not 1 <= attempts <= 3
+        ):
+            raise ValueError("Invalid automatic-analysis metadata")
+        safe: dict[str, Any] = {
+            "status": status,
+            "provider": provider,
+            "model": model,
+            "attempts": attempts,
+        }
+        if status == "complete":
+            answer = analysis.get("analysis")
+            analyzed_at = analysis.get("analyzedAt")
+            if (
+                not isinstance(answer, str) or not 1 <= len(answer) <= 4000
+                or not isinstance(analyzed_at, str) or len(analyzed_at) > 64
+            ):
+                raise ValueError("Invalid automatic-analysis result")
+            safe.update({"analysis": answer, "analyzedAt": analyzed_at})
+        else:
+            error = analysis.get("error")
+            retry_at = analysis.get("retryAt", 0)
+            if not isinstance(error, str) or len(error) > 400:
+                raise ValueError("Invalid automatic-analysis error")
+            if type(retry_at) is not int or retry_at < 0:
+                raise ValueError("Invalid automatic-analysis retry time")
+            safe.update({"error": error, "retryAt": retry_at})
+        with self._lock:
+            self._ensure_directory()
+            path = self.directory / f"{incident_id}.json"
+            record = self._read_record(path)
+            if record is None:
+                raise ValueError("Incident was not found or is not readable")
+            record["autoAnalysis"] = safe
+            self._write(record)
 
 
 def collect_findings(settings: Settings) -> list[dict[str, Any]]:
@@ -335,12 +402,12 @@ def run_monitor_cycle(settings: Settings, store: IncidentStore) -> list[dict[str
     return store.reconcile(collect_findings(settings))
 
 
-async def monitor_loop(settings: Settings) -> None:
+async def monitor_loop(settings: Settings, store: IncidentStore | None = None) -> None:
     """Run periodic checks for the lifetime of the ASGI application."""
     if not settings.monitor_enabled:
         logger.info("Background incident monitoring is disabled")
         return
-    store = IncidentStore(settings.monitor_incidents_dir)
+    store = store or IncidentStore(settings.monitor_incidents_dir)
     logger.info(
         "Starting incident monitor (interval=%ss, monitored_services=%s)",
         settings.monitor_interval_seconds,
