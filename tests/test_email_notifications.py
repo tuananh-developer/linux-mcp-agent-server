@@ -87,8 +87,8 @@ def install_fake_smtp(monkeypatch: pytest.MonkeyPatch, *, fail_first: bool = Fal
             assert password == "not-a-real-secret"
 
         def send_message(self, message: EmailMessage) -> dict[str, Any]:
-            if self.failures_left:
-                self.failures_left -= 1
+            if type(self).failures_left:
+                type(self).failures_left -= 1
                 raise OSError("temporary SMTP connection failure")
             sent.append(message)
             return {}
