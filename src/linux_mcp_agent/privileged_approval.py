@@ -14,7 +14,7 @@ from linux_mcp_agent.auth_claims import validate_introspection_payload
 from linux_mcp_agent.remediation import RemediationError
 
 _ENV_FILE = Path("/etc/linux-mcp-agent/server.env")
-_REQUIRED_APPROVAL_SCOPE = "mcp.remediate.approve"
+_APPROVER_SUBJECTS_KEY = "MCP_REMEDIATION_APPROVER_SUBJECTS"
 
 
 def _read_service_environment() -> dict[str, str]:
@@ -46,6 +46,7 @@ def _read_service_environment() -> dict[str, str]:
         "MCP_INTROSPECTION_CLIENT_SECRET",
         "MCP_REQUIRED_AUDIENCE",
         "MCP_REQUIRED_SCOPE",
+        _APPROVER_SUBJECTS_KEY,
     }
     values: dict[str, str] = {}
     for raw_line in lines:
@@ -103,7 +104,9 @@ def require_approved_keycloak_token(token: str) -> None:
         audience=config["MCP_REQUIRED_AUDIENCE"],
         required_scope=config["MCP_REQUIRED_SCOPE"],
     )
-    if claims is None or _REQUIRED_APPROVAL_SCOPE not in claims["scopes"]:
+    approvers = {item.strip() for item in config[_APPROVER_SUBJECTS_KEY].split(",") if item.strip()}
+    subject = claims.get("subject") if claims is not None else None
+    if claims is None or not subject or subject not in approvers:
         raise RemediationError(
-            "The Keycloak token is not active for this MCP resource or lacks mcp.remediate.approve"
+            "The Keycloak identity is not on MCP_REMEDIATION_APPROVER_SUBJECTS"
         )
