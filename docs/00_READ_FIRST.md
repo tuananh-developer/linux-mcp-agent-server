@@ -19,13 +19,13 @@ Exact direct versions are pinned in `pyproject.toml`. Generate and commit `uv.lo
 
 ## MCP interface
 
-Tools (11): `get_system_metrics`, `get_disk_usage`, `list_processes`, `read_allowed_log`, `get_network_stats`, `get_service_status`, `check_port`, `get_system_alerts`, `get_active_incidents`, `plan_incident_remediation`, `request_service_restart`.
+Tools (14): `get_system_metrics`, `get_disk_usage`, `list_processes`, `read_allowed_log`, `get_network_stats`, `get_service_status`, `check_port`, `get_system_alerts`, `get_active_incidents`, `plan_incident_remediation`, `request_service_restart`, `request_service_start`, `preview_rotated_log_cleanup`, `request_log_cleanup`.
 
 Resource: `linux://system/summary` (system, disk and network snapshot).
 
 Prompt: `health_check`.
 
-The logs tool takes an alias only; the server maps that alias to a fixed systemd unit. Service inspection and background monitoring are limited by `ALLOWED_SYSTEMD_UNITS` and opt-in `MONITORED_SYSTEMD_UNITS`; port checks target only `127.0.0.1`; network output omits interface addresses; alert thresholds are administrator-configurable. The background monitor records CPU/RAM/disk threshold incidents and explicitly monitored service failures. The AI planner recommends bounded diagnostic/remediation steps but does not execute them. Service restarts are pending proposals only and require root-admin approval; no arbitrary shell or process termination is exposed.
+The logs tool takes an alias only; the server maps that alias to a fixed systemd unit. Service inspection and background monitoring are limited by `ALLOWED_SYSTEMD_UNITS` and opt-in `MONITORED_SYSTEMD_UNITS`; port checks target only `127.0.0.1`; network output omits interface addresses; alert thresholds are administrator-configurable. The background monitor records CPU/RAM/disk threshold incidents and explicitly monitored service failures. The AI planner recommends bounded diagnostic/remediation steps but does not execute them. Service start/restart and rotated-log cleanup are pending proposals only and require root-admin approval; cleanup is limited to old rotated files in exact configured log directories. No arbitrary shell, process termination or arbitrary file deletion is exposed.
 
 ## Local start
 
