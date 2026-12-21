@@ -379,7 +379,7 @@ def _parse_remediation_followup(
         next_script = block.group(1)
         analysis = (answer[:block.start()] + answer[block.end():]).strip()
 
-    next_script = next_script.strip()
+    next_script = next_script.replace("\\r\\n", "\\n").replace("\\r", "\\n").strip()
     if (
         not next_script
         or len(next_script.encode("utf-8")) > 12_000
@@ -575,6 +575,7 @@ async def analyze_remediation_execution(
             logger.exception("Could not persist failed remediation follow-up state")
         raise
 
+    proposal_iteration = iteration if retry_failed else iteration + 1
     ready_payload = {
         **consumed_payload,
         "analysis": answer or "AI đã phân tích kết quả thực thi và đề xuất bước tiếp theo.",
@@ -588,14 +589,14 @@ async def analyze_remediation_execution(
     await asyncio.to_thread(store.update_auto_analysis, incident_id, ready_payload)
     logger.info(
         "AI proposed remediation follow-up %s for incident %s after request %s",
-        iteration + 1,
+        proposal_iteration,
         incident_id,
         request_id,
     )
     return {
         "status": "proposal_ready",
         "incidentId": incident_id,
-        "remediationIteration": iteration + 1,
+        "remediationIteration": proposal_iteration,
         "analysis": answer,
         "proposedScript": next_script,
         "proposalKind": "ai",
