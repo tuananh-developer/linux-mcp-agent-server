@@ -442,7 +442,23 @@ async def analyze_remediation_execution(
             raise ValueError("There is no failed follow-up for this exact execution to retry.")
         saved_execution = current.get("lastExecutionResult")
         if not isinstance(saved_execution, dict):
-            raise ValueError("The previous execution output is unavailable for a safe AI retry.")
+            legacy_summary = current.get("lastExecutionSummary")
+            legacy_status = current.get("lastExecutionStatus")
+            legacy_exit_code = current.get("lastExecutionExitCode")
+            if (
+                not isinstance(legacy_summary, str)
+                or not legacy_summary.strip()
+                or legacy_status not in {"completed", "failed", "timed_out", "execution_failed"}
+                or (legacy_exit_code is not None and type(legacy_exit_code) is not int)
+            ):
+                raise ValueError("The previous execution output is unavailable for a safe AI retry.")
+            saved_execution = {
+                "status": legacy_status,
+                "exitCode": legacy_exit_code,
+                "stdout": "",
+                "stderr": "",
+                "legacySummary": _sanitize_execution_output(legacy_summary)[:1200],
+            }
         execution = {"requestId": request_id, **saved_execution}
 
     status = execution.get("status")
@@ -456,6 +472,9 @@ async def analyze_remediation_execution(
     stdout = _sanitize_execution_output(execution.get("stdout", ""))
     stderr = _sanitize_execution_output(execution.get("stderr", ""))
     result_context = {"status": status, "exitCode": exit_code, "stdout": stdout, "stderr": stderr}
+    legacy_summary = execution.get("legacySummary")
+    if isinstance(legacy_summary, str) and legacy_summary.strip():
+        result_context["legacySummary"] = _sanitize_execution_output(legacy_summary)[:1200]
     plan = build_remediation_plan(
         incident,
         allowed_restart_units=settings.allowed_restart_units,
@@ -473,6 +492,7 @@ async def analyze_remediation_execution(
     # A refresh or provider failure must not make the old command clickable again.
     if retry_failed:
         consumed_payload = dict(current)
+        consumed_payload["lastExecutionResult"] = result_context
         consumed_payload.pop("followupError", None)
         consumed_payload["followupStatus"] = "running"
     else:
