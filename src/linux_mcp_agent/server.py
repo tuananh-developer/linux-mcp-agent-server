@@ -22,8 +22,8 @@ from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
 from linux_mcp_agent.agent import agent_routes
-from linux_mcp_agent.autonomous_analysis import autonomous_analysis_loop
 from linux_mcp_agent.auth import KeycloakIntrospectionVerifier
+from linux_mcp_agent.autonomous_analysis import autonomous_analysis_loop
 from linux_mcp_agent.config import Settings
 from linux_mcp_agent.dashboard import dashboard_routes
 from linux_mcp_agent.diagnostics import (
