@@ -223,49 +223,6 @@ def build_mcp_server(settings: Settings) -> MCPServer:
             requested_by=requested_by if isinstance(requested_by, str) else "unknown",
         )
 
-    @mcp.tool(name="approve_shell_remediation")
-    async def approve_shell_remediation_tool(
-        request_id: str, script_sha256: str
-    ) -> dict[str, Any]:
-        """Execute one exact pending shell proposal after explicit admin-scope Dashboard approval."""
-        token = get_access_token() if settings.auth_mode == "keycloak" else None
-        if token is None or token.subject not in settings.remediation_approver_subjects:
-            raise ToolError("FORBIDDEN: this Keycloak account is not listed in MCP_REMEDIATION_APPROVER_SUBJECTS")
-        if len(request_id) != 32 or any(ch not in "0123456789abcdef" for ch in request_id):
-            raise ToolError("Invalid shell remediation request ID")
-        if len(script_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in script_sha256):
-            raise ToolError("Invalid shell remediation SHA-256")
-        command = [
-            "/usr/bin/sudo", "-n",
-            "/opt/linux-mcp-agent-server/.venv/bin/python",
-            "/opt/linux-mcp-agent-server/scripts/remediation-admin.py",
-            "approve-shell", request_id, script_sha256,
-        ]
-        try:
-            completed = await asyncio.to_thread(
-                subprocess.run,
-                command,
-                input=token.token,
-                capture_output=True,
-                check=False,
-                shell=False,
-                text=True,
-                timeout=170,
-                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
-            )
-        except subprocess.TimeoutExpired:
-            raise ToolError("Shell remediation approval timed out; inspect the root remediation audit log.") from None
-        except OSError:
-            raise ToolError("The privileged remediation helper is unavailable or sudoers is not configured.") from None
-        try:
-            payload = json.loads(completed.stdout)
-        except (json.JSONDecodeError, TypeError):
-            detail = completed.stderr.strip()[:500] or "The privileged helper returned no structured result."
-            raise ToolError(detail) from None
-        if not isinstance(payload, dict):
-            raise ToolError("The privileged helper returned an invalid result.")
-        return payload
-
     @mcp.tool(name="get_active_incidents")
     async def get_active_incidents_tool(
         status: Literal["active", "resolved", "all"] = "active",
@@ -381,11 +338,81 @@ def build_asgi_app(settings: Settings) -> Starlette:
                 with suppress(asyncio.CancelledError):
                     await email_task
 
+    async def approve_shell_remediation_http(request: Request) -> JSONResponse:
+        """Human-click-only approval endpoint; deliberately not exposed as an MCP tool."""
+        expected_origin = f"{public.scheme}://{public.netloc}"
+        if request.headers.get("origin") != expected_origin:
+            return JSONResponse({"error": "Invalid request origin."}, status_code=403)
+        if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/json":
+            return JSONResponse({"error": "Content-Type must be application/json."}, status_code=415)
+        if token_verifier is None or not settings.remediation_approver_subjects:
+            return JSONResponse({"error": "Shell approval is not configured."}, status_code=403)
+        authorization = request.headers.get("authorization", "")
+        scheme, _, raw_token = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not raw_token or len(raw_token) > 8192:
+            return JSONResponse({"error": "A valid Keycloak bearer token is required."}, status_code=401)
+        try:
+            verified_token = await token_verifier.verify_token(raw_token)
+        except Exception:
+            logger.warning("Dashboard shell approval token verification failed")
+            return JSONResponse({"error": "Keycloak token verification failed."}, status_code=401)
+        if verified_token is None:
+            return JSONResponse({"error": "Keycloak token is inactive or invalid."}, status_code=401)
+        if verified_token.subject not in settings.remediation_approver_subjects:
+            return JSONResponse({"error": "This Keycloak account is not an approved shell operator."}, status_code=403)
+        try:
+            body = await request.body()
+            if len(body) > 4096:
+                return JSONResponse({"error": "Approval request is too large."}, status_code=413)
+            payload = json.loads(body)
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return JSONResponse({"error": "Approval request must contain valid JSON."}, status_code=400)
+        if not isinstance(payload, dict) or set(payload) != {"request_id", "script_sha256"}:
+            return JSONResponse({"error": "Approval request fields are invalid."}, status_code=400)
+        request_id = payload.get("request_id")
+        script_sha256 = payload.get("script_sha256")
+        if not isinstance(request_id, str) or len(request_id) != 32 or any(ch not in "0123456789abcdef" for ch in request_id):
+            return JSONResponse({"error": "Invalid shell remediation request ID."}, status_code=400)
+        if not isinstance(script_sha256, str) or len(script_sha256) != 64 or any(ch not in "0123456789abcdef" for ch in script_sha256):
+            return JSONResponse({"error": "Invalid shell remediation SHA-256."}, status_code=400)
+
+        command = [
+            "/usr/bin/sudo", "-n",
+            "/opt/linux-mcp-agent-server/.venv/bin/python",
+            "/opt/linux-mcp-agent-server/scripts/remediation-admin.py",
+            "approve-shell", request_id, script_sha256,
+        ]
+        try:
+            completed = await asyncio.to_thread(
+                subprocess.run,
+                command,
+                input=raw_token,
+                capture_output=True,
+                check=False,
+                shell=False,
+                text=True,
+                timeout=170,
+                env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C.UTF-8"},
+            )
+        except subprocess.TimeoutExpired:
+            return JSONResponse({"error": "Shell remediation approval timed out."}, status_code=504)
+        except OSError:
+            return JSONResponse({"error": "The privileged remediation helper is unavailable."}, status_code=503)
+        try:
+            result = json.loads(completed.stdout)
+        except (json.JSONDecodeError, TypeError):
+            detail = completed.stderr.strip()[:500] or "The privileged helper returned no structured result."
+            return JSONResponse({"error": detail}, status_code=502)
+        if not isinstance(result, dict):
+            return JSONResponse({"error": "The privileged helper returned an invalid result."}, status_code=502)
+        return JSONResponse(result, status_code=200 if result.get("status") == "completed" else 409)
+
     # Keep health checks outside the MCP bearer-auth sub-application and before Mount("/").
     return Starlette(
         routes=[
             Route("/healthz", _healthz, methods=["GET"]),
             *dashboard_routes(),
+            Route("/dashboard/api/remediation/approve", approve_shell_remediation_http, methods=["POST"]),
             *agent_routes(settings, mcp, transport_security),
             Mount("/", app=mcp_app),
         ],
