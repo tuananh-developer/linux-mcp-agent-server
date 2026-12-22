@@ -358,6 +358,40 @@ class IncidentStore:
                 if not isinstance(last_summary, str) or len(last_summary) > 1200:
                     raise ValueError("Invalid last execution summary")
                 safe["lastExecutionSummary"] = last_summary
+            followup_attempts = analysis.get("followupAttempts")
+            if followup_attempts is not None:
+                if type(followup_attempts) is not int or not 1 <= followup_attempts <= 3:
+                    raise ValueError("Invalid remediation follow-up attempt count")
+                safe["followupAttempts"] = followup_attempts
+            last_execution_result = analysis.get("lastExecutionResult")
+            if last_execution_result is not None:
+                if not isinstance(last_execution_result, dict):
+                    raise ValueError("Invalid last execution result")
+                if set(last_execution_result) - {"status", "exitCode", "stdout", "stderr", "legacySummary"}:
+                    raise ValueError("Unexpected last execution result fields")
+                result_status = last_execution_result.get("status")
+                result_exit_code = last_execution_result.get("exitCode")
+                result_stdout = last_execution_result.get("stdout")
+                result_stderr = last_execution_result.get("stderr")
+                if (
+                    result_status not in {"completed", "failed", "timed_out", "execution_failed"}
+                    or (result_exit_code is not None and type(result_exit_code) is not int)
+                    or not isinstance(result_stdout, str) or len(result_stdout) > 5000
+                    or not isinstance(result_stderr, str) or len(result_stderr) > 5000
+                ):
+                    raise ValueError("Invalid last execution result")
+                safe_result: dict[str, Any] = {
+                    "status": result_status,
+                    "exitCode": result_exit_code,
+                    "stdout": result_stdout,
+                    "stderr": result_stderr,
+                }
+                legacy_result_summary = last_execution_result.get("legacySummary")
+                if legacy_result_summary is not None:
+                    if not isinstance(legacy_result_summary, str) or len(legacy_result_summary) > 1200:
+                        raise ValueError("Invalid legacy execution summary")
+                    safe_result["legacySummary"] = legacy_result_summary
+                safe["lastExecutionResult"] = safe_result
         else:
             error = analysis.get("error")
             retry_at = analysis.get("retryAt", 0)
