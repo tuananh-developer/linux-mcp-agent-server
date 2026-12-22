@@ -20,7 +20,6 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from linux_mcp_agent.privileged_approval import require_approved_keycloak_token
-
 from linux_mcp_agent.remediation import (
     RemediationError,
     is_valid_request_id,
