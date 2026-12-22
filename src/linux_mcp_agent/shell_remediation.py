@@ -19,7 +19,7 @@ import subprocess
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, BinaryIO, cast
 
 from linux_mcp_agent.remediation import (
     MAX_PENDING_REQUESTS,
@@ -185,12 +185,13 @@ def execute_approved_shell(script: str, *, timeout_seconds: int = 120) -> dict[s
                     os.killpg(process.pid, signal.SIGKILL)
             if timed_out and drain_deadline is not None and now >= drain_deadline:
                 for key in list(selector.get_map().values()):
-                    selector.unregister(key.fileobj)
-                    key.fileobj.close()
+                    stream = cast(BinaryIO, key.fileobj)
+                    selector.unregister(stream)
+                    stream.close()
                 break
 
             for key, _ in selector.select(timeout=0.05):
-                stream = key.fileobj
+                stream = cast(BinaryIO, key.fileobj)
                 try:
                     chunk = os.read(stream.fileno(), 4096)
                 except BlockingIOError:
