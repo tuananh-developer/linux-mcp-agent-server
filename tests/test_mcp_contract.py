@@ -41,6 +41,7 @@ async def test_server_registers_the_required_mcp_interface(
         "request_log_cleanup",
         "get_active_incidents",
         "plan_incident_remediation",
+        "request_shell_remediation",
     }
     assert [str(resource.uri) for resource in resources] == ["linux://system/summary"]
     assert [prompt.name for prompt in prompts] == ["health_check"]
@@ -83,6 +84,7 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "request_log_cleanup",
             "get_active_incidents",
             "plan_incident_remediation",
+            "request_shell_remediation",
         }
         assert [str(resource.uri) for resource in resources.resources] == [
             "linux://system/summary"
