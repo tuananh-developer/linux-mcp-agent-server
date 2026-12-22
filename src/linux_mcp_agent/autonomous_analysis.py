@@ -350,12 +350,13 @@ def _parse_remediation_followup(
         decoded = None
 
     if isinstance(decoded, dict):
-        if set(decoded) != {"analysis", "script"}:
+        decoded_object = cast(dict[str, Any], decoded)
+        if set(decoded_object) != {"analysis", "script"}:
             raise RuntimeError(
                 "AI JSON must contain exactly the string fields 'analysis' and 'script'."
             )
-        analysis = decoded.get("analysis")
-        next_script = decoded.get("script")
+        analysis = decoded_object.get("analysis")
+        next_script = decoded_object.get("script")
         if not isinstance(analysis, str) or not isinstance(next_script, str):
             raise RuntimeError(
                 "AI JSON fields 'analysis' and 'script' must both be strings."
@@ -415,6 +416,7 @@ async def analyze_remediation_execution(
     current = incident.get("autoAnalysis")
     if not isinstance(current, dict):
         raise ValueError("The incident has no automatic AI analysis.")
+    current = cast(dict[str, Any], current)
     previous_script = current.get("proposedScript")
     if not isinstance(previous_script, str) or not previous_script.strip():
         raise ValueError("The incident has no previous shell proposal.")
