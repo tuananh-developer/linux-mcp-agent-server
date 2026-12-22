@@ -7,6 +7,7 @@ import os
 import shlex
 import stat
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import quote_plus, urlencode
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -104,8 +105,9 @@ def require_approved_keycloak_token(token: str) -> None:
             payload = json.loads(response.read(65_536).decode("utf-8"))
     except Exception:
         raise RemediationError("Keycloak could not validate the shell-approval token") from None
-    if not isinstance(payload, dict):
+    if not isinstance(payload, dict) or not all(isinstance(key, str) for key in payload):
         raise RemediationError("Keycloak returned an invalid token-introspection response")
+    payload = cast(dict[str, Any], payload)
     claims = validate_introspection_payload(
         payload,
         issuer=config["KEYCLOAK_ISSUER_URL"],
