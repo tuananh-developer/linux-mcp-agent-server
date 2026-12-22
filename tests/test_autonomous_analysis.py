@@ -4,10 +4,11 @@ import json
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import Any, Callable, cast
 
 import pytest
 
+from linux_mcp_agent import autonomous_analysis
 from linux_mcp_agent.autonomous_analysis import analyze_one_pending_incident
 from linux_mcp_agent.autonomous_config import AutoAnalysisConfigError, AutoAnalysisConfigStore
 from linux_mcp_agent.config import Settings
@@ -348,9 +349,11 @@ async def test_failed_approved_command_generates_next_proposal_without_executing
             log_cleanup_min_age_days=30,
         ),
     )
-    from linux_mcp_agent.autonomous_analysis import _sanitize_execution_output
-
-    sanitized = _sanitize_execution_output(
+    sanitize_output = cast(
+        Callable[[object], str],
+        getattr(autonomous_analysis, "_sanitize_execution_output"),
+    )
+    sanitized = sanitize_output(
         "api_key=sk-12345678901234567890 Bearer abcdefghijklmnopqrstuvwxyz123456"
     )
     assert "sk-12345678901234567890" not in sanitized
