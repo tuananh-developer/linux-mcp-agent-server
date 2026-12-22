@@ -54,11 +54,15 @@ from linux_mcp_agent.system import (
 logger = logging.getLogger(__name__)
 
 
-def build_mcp_server(settings: Settings) -> MCPServer:
-    token_verifier = None
+def build_mcp_server(
+    settings: Settings,
+    *,
+    token_verifier: KeycloakIntrospectionVerifier | None = None,
+) -> MCPServer:
     auth_settings = None
     if settings.auth_mode == "keycloak":
-        token_verifier = KeycloakIntrospectionVerifier(settings)
+        if token_verifier is None:
+            token_verifier = KeycloakIntrospectionVerifier(settings)
         auth_settings = AuthSettings(
             issuer_url=AnyHttpUrl(settings.issuer_url),
             resource_server_url=AnyHttpUrl(settings.resource_uri),
@@ -299,7 +303,12 @@ async def _healthz(_: Request) -> JSONResponse:
 
 
 def build_asgi_app(settings: Settings) -> Starlette:
-    mcp = build_mcp_server(settings)
+    token_verifier = (
+        KeycloakIntrospectionVerifier(settings)
+        if settings.auth_mode == "keycloak"
+        else None
+    )
+    mcp = build_mcp_server(settings, token_verifier=token_verifier)
     public = urlsplit(settings.public_url)
     dashboard_origins = (
         f"http://127.0.0.1:{settings.port}",
