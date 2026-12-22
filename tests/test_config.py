@@ -1,8 +1,24 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+import linux_mcp_agent.config as config_module
 from linux_mcp_agent.config import ConfigurationError, Settings
+from linux_mcp_agent.remediation import RemediationPolicy
+
+
+def _demo_policy_600(_path: Path) -> RemediationPolicy:
+    return RemediationPolicy(("linux-mcp-agent-recovery-demo.service",), 600)
+
+
+def _demo_policy_300(_path: Path) -> RemediationPolicy:
+    return RemediationPolicy(("linux-mcp-agent-recovery-demo.service",), 300)
+
+
+def _empty_recovery_policy(_path: Path) -> RemediationPolicy:
+    return RemediationPolicy((), 300)
 
 
 @pytest.mark.parametrize("audience", ["https://mcp.home.arpa/mcp", "https://mcp.home.arpa/mcp/"])
@@ -190,3 +206,77 @@ def test_rejects_systemctl_path_traversal(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("SYSTEMCTL_PATH", "/usr/bin/../bin/systemctl")
     with pytest.raises(ConfigurationError, match="SYSTEMCTL_PATH"):
         Settings.from_env()
+
+
+def test_settings_loads_restart_policy_only_for_diagnostic_allowlisted_units(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        config_module,
+        "load_remediation_policy",
+        _demo_policy_600,
+    )
+    monkeypatch.setenv(
+        "ALLOWED_SYSTEMD_UNITS",
+        "ssh.service,cron.service,linux-mcp-agent-recovery-demo.service",
+    )
+    settings = Settings.from_env()
+    assert settings.allowed_restart_units == ("linux-mcp-agent-recovery-demo.service",)
+    assert settings.remediation_request_ttl_seconds == 600
+    assert settings.remediation_policy_file == Path("/etc/linux-mcp-agent/remediation-policy.json")
+    assert settings.remediation_requests_dir == Path("/var/lib/linux-mcp-agent/remediation/requests")
+
+
+def test_settings_rejects_restart_unit_missing_from_diagnostic_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        config_module,
+        "load_remediation_policy",
+        _demo_policy_300,
+    )
+    monkeypatch.delenv("ALLOWED_SYSTEMD_UNITS", raising=False)
+    with pytest.raises(ConfigurationError, match="must also appear"):
+        Settings.from_env()
+
+
+def test_settings_ignores_environment_overrides_for_privileged_remediation_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(
+        config_module,
+        "load_remediation_policy",
+        _empty_recovery_policy,
+    )
+    monkeypatch.setenv("REMEDIATION_POLICY_FILE", "/tmp/untrusted-policy.json")
+    monkeypatch.setenv("REMEDIATION_REQUESTS_DIR", "/tmp/untrusted-requests")
+    settings = Settings.from_env()
+    assert settings.remediation_policy_file == Path("/etc/linux-mcp-agent/remediation-policy.json")
+    assert settings.remediation_requests_dir == Path("/var/lib/linux-mcp-agent/remediation/requests")
+
+
+def test_settings_expose_expanded_recovery_policy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def expanded_policy(_path: Path) -> RemediationPolicy:
+        return RemediationPolicy(
+            ("demo-restart.service",),
+            420,
+            ("demo-start.service",),
+            ("/var/log/demo-app",),
+            45,
+            25,
+        )
+
+    monkeypatch.setattr(config_module, "load_remediation_policy", expanded_policy)
+    monkeypatch.setenv(
+        "ALLOWED_SYSTEMD_UNITS",
+        "demo-restart.service,demo-start.service",
+    )
+    settings = Settings.from_env()
+    assert settings.allowed_restart_units == ("demo-restart.service",)
+    assert settings.allowed_start_units == ("demo-start.service",)
+    assert settings.allowed_log_cleanup_dirs == ("/var/log/demo-app",)
+    assert settings.log_cleanup_min_age_days == 45
+    assert settings.max_log_cleanup_files == 25
+    assert settings.remediation_request_ttl_seconds == 420

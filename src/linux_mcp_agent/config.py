@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
+from linux_mcp_agent.remediation import RemediationError, load_remediation_policy
+
 
 class ConfigurationError(ValueError):
     """Raised when an unsafe or incomplete configuration is supplied."""
@@ -58,6 +60,19 @@ class Settings:
     required_audience: str
     allowed_disk_paths: tuple[str, ...]
     allowed_systemd_units: tuple[str, ...]
+    remediation_policy_file: Path
+    remediation_requests_dir: Path
+    allowed_restart_units: tuple[str, ...]
+    allowed_start_units: tuple[str, ...]
+    allowed_log_cleanup_dirs: tuple[str, ...]
+    log_cleanup_min_age_days: int
+    max_log_cleanup_files: int
+    remediation_request_ttl_seconds: int
+    remediation_approver_subjects: tuple[str, ...]
+    monitor_enabled: bool
+    monitor_interval_seconds: int
+    monitor_incidents_dir: Path
+    monitored_systemd_units: tuple[str, ...]
     systemctl_path: str
     cpu_warning_threshold_percent: float
     memory_warning_threshold_percent: float
@@ -171,6 +186,61 @@ class Settings:
         ):
             raise ConfigurationError("ALLOWED_SYSTEMD_UNITS must contain valid .service unit names")
 
+        remediation_approver_subjects = _csv(os.getenv("MCP_REMEDIATION_APPROVER_SUBJECTS"))
+        if len(remediation_approver_subjects) > 20 or any(
+            len(subject) > 255 or any(ord(character) < 32 or ord(character) == 127 for character in subject)
+            for subject in remediation_approver_subjects
+        ):
+            raise ConfigurationError(
+                "MCP_REMEDIATION_APPROVER_SUBJECTS must contain at most 20 printable Keycloak subject IDs"
+            )
+
+        monitor_enabled_raw = os.getenv("MONITOR_ENABLED", "true").strip().lower()
+        if monitor_enabled_raw not in {"true", "false"}:
+            raise ConfigurationError("MONITOR_ENABLED must be true or false")
+        try:
+            monitor_interval = int(os.getenv("MONITOR_INTERVAL_SECONDS", "60"))
+        except ValueError as exc:
+            raise ConfigurationError("MONITOR_INTERVAL_SECONDS must be an integer") from exc
+        if not 10 <= monitor_interval <= 3600:
+            raise ConfigurationError("MONITOR_INTERVAL_SECONDS must be between 10 and 3600")
+        monitored_systemd_units = _csv(os.getenv("MONITORED_SYSTEMD_UNITS"))
+        if not set(monitored_systemd_units).issubset(allowed_systemd_units):
+            raise ConfigurationError(
+                "Every MONITORED_SYSTEMD_UNITS entry must also appear in ALLOWED_SYSTEMD_UNITS"
+            )
+        monitor_incidents_dir = (
+            Path("/var/lib/linux-mcp-agent/monitor/incidents")
+            if app_env == "production"
+            else Path(
+                os.getenv(
+                    "MONITOR_INCIDENTS_DIR",
+                    str(Path.home() / ".local/state/linux-mcp-agent/monitor/incidents"),
+                )
+            ).expanduser()
+        )
+        if not monitor_incidents_dir.is_absolute() or ".." in monitor_incidents_dir.parts:
+            raise ConfigurationError("MONITOR_INCIDENTS_DIR must be an absolute path without traversal")
+
+
+        # These paths are fixed to match the separate root-only approval CLI.
+        # Do not allow the unprivileged MCP process and privileged reviewer to
+        # consult different policy or request directories.
+        remediation_policy_file = Path("/etc/linux-mcp-agent/remediation-policy.json")
+        remediation_requests_dir = Path("/var/lib/linux-mcp-agent/remediation/requests")
+        try:
+            remediation_policy = load_remediation_policy(remediation_policy_file)
+        except RemediationError as exc:
+            raise ConfigurationError(f"Invalid remediation policy: {exc}") from exc
+        if not set(remediation_policy.allowed_restart_units).issubset(allowed_systemd_units):
+            raise ConfigurationError(
+                "Every restart-allowlisted unit must also appear in ALLOWED_SYSTEMD_UNITS"
+            )
+        if not set(remediation_policy.allowed_start_units).issubset(allowed_systemd_units):
+            raise ConfigurationError(
+                "Every start-allowlisted unit must also appear in ALLOWED_SYSTEMD_UNITS"
+            )
+
         settings = cls(
             app_env=app_env,
             auth_mode=auth_mode,
@@ -192,6 +262,19 @@ class Settings:
             required_audience=audience,
             allowed_disk_paths=allowed_disks,
             allowed_systemd_units=allowed_systemd_units,
+            remediation_policy_file=remediation_policy_file,
+            remediation_requests_dir=remediation_requests_dir,
+            allowed_restart_units=remediation_policy.allowed_restart_units,
+            allowed_start_units=remediation_policy.allowed_start_units,
+            allowed_log_cleanup_dirs=remediation_policy.allowed_log_cleanup_dirs,
+            log_cleanup_min_age_days=remediation_policy.log_cleanup_min_age_days,
+            max_log_cleanup_files=remediation_policy.max_log_cleanup_files,
+            remediation_request_ttl_seconds=remediation_policy.request_ttl_seconds,
+            remediation_approver_subjects=remediation_approver_subjects,
+            monitor_enabled=monitor_enabled_raw == "true",
+            monitor_interval_seconds=monitor_interval,
+            monitor_incidents_dir=monitor_incidents_dir,
+            monitored_systemd_units=monitored_systemd_units,
             systemctl_path=systemctl_path,
             cpu_warning_threshold_percent=cpu_threshold,
             memory_warning_threshold_percent=memory_threshold,

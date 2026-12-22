@@ -126,6 +126,25 @@
           </div>
         </section>
 
+        <section class="automation-settings" aria-labelledby="automation-title">
+          <div class="automation-heading">
+            <h2 id="automation-title">Giám sát và phân tích tự động</h2>
+            <span class="automation-badge">Background worker</span>
+          </div>
+          <label class="automation-toggle" for="agent-auto-analysis">
+            <input id="agent-auto-analysis" type="checkbox" disabled>
+            <span>Tự động dùng AI phân tích sự cố mới</span>
+          </label>
+          <p id="agent-auto-analysis-status" class="automation-status" role="status">
+            Kết nối MCP và kiểm tra provider để cấu hình.
+          </p>
+          <p class="provider-help">
+            Server tự phân tích incident mới bằng provider đã kiểm tra. API key hosted phải được lưu mã hóa trên server.
+            Chỉ telemetry và kế hoạch chẩn đoán được gửi tới AI; không gửi log. AI không tự chạy lệnh, không tự restart service;
+            mọi thao tác khắc phục vẫn cần yêu cầu rõ ràng và root admin duyệt.
+          </p>
+        </section>
+
         <div class="chat-welcome" id="chat-welcome">
           <div class="terminal-art" aria-hidden="true">
             <span class="terminal-icon"><svg class="icon"><use href="#icon-terminal"/></svg></span>

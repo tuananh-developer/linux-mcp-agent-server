@@ -39,6 +39,14 @@ rsync -a --delete \
   "$ROOT/" "$INSTALL_DIR/"
 chown -R root:root "$INSTALL_DIR"
 
+install -d -o linux-mcp-agent -g linux-mcp-agent -m 0700 /var/lib/linux-mcp-agent/remediation/requests
+install -d -o root -g root -m 0700 /var/lib/linux-mcp-agent-admin/processed
+install -d -o root -g root -m 0750 /var/log/linux-mcp-agent
+if [[ ! -f "$CONFIG_DIR/remediation-policy.json" ]]; then
+  install -o root -g linux-mcp-agent -m 0640 \
+    "$INSTALL_DIR/config/remediation-policy.example.json" "$CONFIG_DIR/remediation-policy.json"
+fi
+
 export UV_PYTHON_INSTALL_DIR="$INSTALL_DIR/.uv-python"
 export UV_CACHE_DIR="/var/cache/linux-mcp-agent/uv"
 UV_BIN="$(command -v uv || true)"
@@ -51,6 +59,10 @@ fi
 
 install -o root -g root -m 0644 "$INSTALL_DIR/deploy/systemd/linux-mcp-agent.service" \
   /etc/systemd/system/linux-mcp-agent.service
+install -o root -g root -m 0440 "$INSTALL_DIR/deploy/sudoers/linux-mcp-agent-remediation" \
+  /etc/sudoers.d/linux-mcp-agent-remediation
+visudo -cf /etc/sudoers.d/linux-mcp-agent-remediation
+command -v systemd-run >/dev/null 2>&1 || die "systemd-run is required for host-level approved remediation."
 systemctl daemon-reload
 
 docker compose --env-file "$COMPOSE_ENV" -f "$COMPOSE_FILE" config --quiet

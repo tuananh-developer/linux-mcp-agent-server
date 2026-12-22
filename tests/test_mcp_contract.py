@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,6 +10,7 @@ from mcp.server.auth.provider import AccessToken
 from starlette.routing import Mount, Route
 
 from linux_mcp_agent.config import Settings
+from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.server import build_asgi_app, build_mcp_server
 
 
@@ -33,6 +35,13 @@ async def test_server_registers_the_required_mcp_interface(
         "get_service_status",
         "check_port",
         "get_system_alerts",
+        "request_service_restart",
+        "request_service_start",
+        "preview_rotated_log_cleanup",
+        "request_log_cleanup",
+        "get_active_incidents",
+        "plan_incident_remediation",
+        "request_shell_remediation",
     }
     assert [str(resource.uri) for resource in resources] == ["linux://system/summary"]
     assert [prompt.name for prompt in prompts] == ["health_check"]
@@ -41,13 +50,17 @@ async def test_server_registers_the_required_mcp_interface(
 @pytest.mark.asyncio
 async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
+    settings = Settings.from_env()
+
     def fake_service_status(unit: str, *_args: Any) -> dict[str, object]:
         return {"unit": unit, "activeState": "active", "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.get_service_status", fake_service_status)
-    server = build_mcp_server(Settings.from_env())
+    server = build_mcp_server(settings)
 
     # Client(server) uses the SDK's in-process MCP transport. The deployed
     # Streamable HTTP endpoint is verified separately on the acceptance host.
@@ -65,6 +78,13 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "get_service_status",
             "check_port",
             "get_system_alerts",
+            "request_service_restart",
+            "request_service_start",
+            "preview_rotated_log_cleanup",
+            "request_log_cleanup",
+            "get_active_incidents",
+            "plan_incident_remediation",
+            "request_shell_remediation",
         }
         assert [str(resource.uri) for resource in resources.resources] == [
             "linux://system/summary"
@@ -85,6 +105,73 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             result = await client.call_tool(name, arguments)
             assert result.is_error is not True, name
             assert result.content, name
+
+        incident = IncidentStore(settings.monitor_incidents_dir).reconcile(
+            [
+                {
+                    "fingerprint": "threshold:cpu:",
+                    "severity": "warning",
+                    "category": "cpu_threshold",
+                    "title": "CPU threshold exceeded",
+                    "summary": "CPU usage is above its configured warning threshold.",
+                    "evidence": {
+                        "metric": "cpu",
+                        "currentPercent": 91,
+                        "thresholdPercent": 85,
+                        "observedAt": "2026-12-20T08:00:00Z",
+                    },
+                }
+            ]
+        )[0]
+        incidents = await client.call_tool(
+            "get_active_incidents", {"status": "active", "limit": 10}
+        )
+        assert incidents.is_error is not True
+        assert incidents.content
+        plan = await client.call_tool(
+            "plan_incident_remediation", {"incident_id": incident["incidentId"]}
+        )
+        assert plan.is_error is not True
+        assert plan.content
+        plan_text = " ".join(
+            str(getattr(item, "text", "")) for item in plan.content
+        )
+        assert "plan_only" in plan_text
+
+        # Proposal calls are discoverable but fail closed until an administrator configures policy.
+        proposal = await client.call_tool(
+            "request_service_restart",
+            {
+                "unit": "linux-mcp-agent-recovery-demo.service",
+                "reason": "The local recovery demo is not responding.",
+            },
+        )
+        assert proposal.is_error is True
+
+        start_proposal = await client.call_tool(
+            "request_service_start",
+            {
+                "unit": "linux-mcp-agent-recovery-demo.service",
+                "reason": "The approved recovery demo should be started.",
+            },
+        )
+        assert start_proposal.is_error is True
+
+        cleanup_preview = await client.call_tool(
+            "preview_rotated_log_cleanup",
+            {"directory": "/var/log/demo-app", "older_than_days": 30},
+        )
+        assert cleanup_preview.is_error is True
+
+        cleanup_proposal = await client.call_tool(
+            "request_log_cleanup",
+            {
+                "directory": "/var/log/demo-app",
+                "older_than_days": 30,
+                "reason": "Remove old rotated logs after explicit review.",
+            },
+        )
+        assert cleanup_proposal.is_error is True
 
         summary = await client.read_resource("linux://system/summary")
         assert len(summary.contents) == 1
@@ -168,6 +255,7 @@ async def test_mounted_asgi_app_starts_and_stops_mcp_session_manager(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     settings = Settings.from_env()
     app = build_asgi_app(settings)
 

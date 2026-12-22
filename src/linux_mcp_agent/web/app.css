@@ -413,6 +413,29 @@ main { padding-inline: var(--gutter); }
 .privacy summary:hover { color: var(--text); }
 .privacy p { margin: 0 0 8px; }
 
+
+.automation-settings {
+  margin: 8px 0 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.automation-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.automation-heading h2 { margin:0; font-size:14px; }
+.automation-badge {
+  padding:4px 8px;
+  border:1px solid var(--line);
+  border-radius:999px;
+  color:var(--muted);
+  font-size:11px;
+}
+.automation-toggle { display:flex; align-items:center; gap:9px; margin-top:12px; font-size:13px; font-weight:650; cursor:pointer; }
+.automation-toggle input { width:17px; height:17px; margin:0; accent-color:var(--accent); }
+.automation-toggle:has(input:disabled) { cursor:not-allowed; opacity:.65; }
+.automation-status { margin:8px 0 4px; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
+.automation-settings .provider-help { margin:4px 0 0; color:var(--muted); font-size:12px; line-height:1.55; }
+
 .provider-settings {
   margin: 14px 0 8px;
   padding: 16px;

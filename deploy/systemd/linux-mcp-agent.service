@@ -1,10 +1,11 @@
 [Unit]
-Description=Linux MCP Agent Server (read-only observability)
+Description=Linux MCP Agent Server (observability and pending recovery proposals)
 Documentation=https://github.com/tuananh-developer/linux-mcp-agent-server
 Wants=network-online.target docker.service
 After=network-online.target systemd-journald.service docker.service
 
 [Service]
+# sudo is limited to one fixed approval CLI; the root CLI independently re-introspects Keycloak.
 Type=simple
 User=linux-mcp-agent
 Group=linux-mcp-agent
@@ -25,24 +26,17 @@ TimeoutStopSec=15s
 KillSignal=SIGINT
 UMask=0077
 
-NoNewPrivileges=true
-PrivateTmp=true
-PrivateDevices=true
-ProtectSystem=strict
-ProtectHome=read-only
-ProtectKernelTunables=true
-ProtectKernelModules=true
-ProtectControlGroups=true
-ProtectClock=true
-ProtectHostname=true
+# The service stays unprivileged. Its only sudoers entry is the single
+# approval CLI, which independently validates the Keycloak subject and the
+# content-addressed one-time proposal before asking systemd to execute it.
+# Do not enable a private mount namespace here: MS_NOSUID would disable sudo's
+# setuid transition even with NoNewPrivileges=false.
+NoNewPrivileges=false
 RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 SystemCallArchitectures=native
-ProtectProc=default
-ProcSubset=all
-ReadOnlyPaths=/proc /sys
 
 [Install]
 WantedBy=multi-user.target

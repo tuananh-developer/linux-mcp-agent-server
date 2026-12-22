@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "linux-mcp-agent-server"
 version = "0.1.0"
-description = "Read-only Linux observability MCP server for Agentic AI clients"
+description = "Linux observability MCP server with human-approved service recovery for Agentic AI clients"
 readme = "README.md"
 requires-python = ">=3.14,<3.16"
 license = "MIT"

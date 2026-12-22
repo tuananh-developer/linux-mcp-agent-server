@@ -1,6 +1,6 @@
 # Linux MCP Agent Server
 
-A read-only Linux observability MCP server for external Agentic AI clients. Built with Python 3.15.2 (the latest stable Python release on 2026-11-02) and the official MCP Python SDK 2.3.0. CI checks both Python 3.14.10 and 3.15.2 because some upstream package classifiers have not yet caught up with the newest interpreter. The primary acceptance environment is **Ubuntu 24.04 LTS**.
+A Linux observability MCP server with separately approved service recovery for external Agentic AI clients. Built with Python 3.15.2 (the latest stable Python release on 2026-11-02) and the official MCP Python SDK 2.3.0. CI checks both Python 3.14.10 and 3.15.2 because some upstream package classifiers have not yet caught up with the newest interpreter. The primary acceptance environment is **Ubuntu 24.04 LTS**.
 
 ## Browser dashboard
 
@@ -49,10 +49,40 @@ The server exposes:
 | Tool | `get_service_status` | Read-only status of allowlisted systemd services |
 | Tool | `check_port` | Single local TCP listener check on loopback |
 | Tool | `get_system_alerts` | CPU, memory and allowlisted-disk threshold alerts |
+| Tool | `get_active_incidents` | Active/resolved incidents detected by the background monitor |
+| Tool | `plan_incident_remediation` | Evidence-based recommendations; never executes changes |
+| Tool | `request_service_restart` | Create a pending, administrator-approved restart proposal for an exact allowlisted service |
+| Tool | `request_service_start` | Create a pending, administrator-approved start proposal for an exact allowlisted service |
+| Tool | `preview_rotated_log_cleanup` | Preview eligible old rotated logs in one exact allowlisted directory; read-only |
+| Tool | `request_log_cleanup` | Create a pending, administrator-approved proposal to remove bounded old rotated logs |
 | Resource | `linux://system/summary` | High-level JSON system and network summary |
 | Prompt | `health_check` | Safe, read-only health-check instructions |
 
-The AI assistant is optional and supports user-selected Gemini, OpenAI, OpenRouter, Anthropic, or local Ollama models. Hosted provider API keys can be saved per Keycloak subject in a server-side AES-256-GCM encrypted credential vault. Production systemd installs deliver the master key through systemd credentials; demo mode keeps a per-installation key in the signed-in user's private config directory. Ollama does not require an API key. The dashboard itself does not require an LLM, database, or provider API key. No arbitrary shell, destructive system operation, process command line or environment values are exposed.
+The AI assistant is optional and supports user-selected Gemini, OpenAI, OpenRouter, Anthropic, or local Ollama models. Hosted provider API keys can be saved per Keycloak subject in a server-side AES-256-GCM encrypted credential vault. Production systemd installs deliver the master key through systemd credentials; demo mode keeps a per-installation key in the signed-in user's private config directory. Ollama does not require an API key. The dashboard itself does not require an LLM, database, or provider API key. The MCP service has no service-mutation privilege and exposes no arbitrary shell. A separate root-only CLI can execute only one-time, unexpired, explicitly approved restarts from a root-owned allowlist; SSH, the MCP service, network managers and container runtimes are protected. No process command line or environment values are exposed.
+
+
+## Background incident monitoring and AI planning
+
+The monitor runs in the MCP application's background lifecycle. By default it checks configured CPU, memory and disk thresholds every 60 seconds. Systemd service checks are opt-in: add exact units to both `ALLOWED_SYSTEMD_UNITS` and `MONITORED_SYSTEMD_UNITS`. Incidents are stored in the private service state directory and transition between active and resolved.
+
+The dashboard displays active incidents. The AI assistant can inspect them with `get_active_incidents` and produce a bounded plan with `plan_incident_remediation`. Plans explain evidence, risk, verification and approval requirements. They do not issue shell commands or mutate the host. The monitor does not automatically read logs or attempt to monitor every service.
+
+The signed-in Keycloak account can explicitly enable **Tự động dùng AI phân tích sự cố mới** in the assistant after saving a provider credential in the encrypted vault (or selecting local Ollama). A separate server-side worker analyzes each new incident without a chat prompt and saves a concise diagnosis for the dashboard. It sends bounded monitor telemetry and the deterministic plan only; it does not send journal logs, and it has no MCP tools. It processes incidents sequentially and retries provider failures a limited number of times. This feature is opt-in, deployment-wide and managed by the Keycloak account that enabled it. Hosted-provider usage may incur charges.
+
+Optional incident email notifications run in a separate background worker and use Python's standard-library SMTP client; no n8n or additional service is required. Configure `ALERT_EMAIL_ENABLED`, `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `ALERT_EMAIL_FROM` and `ALERT_EMAIL_RECIPIENTS` in the protected system environment file. The first email contains severity, allowlisted evidence and the deterministic remediation plan. If AI analysis is still running, a second email is sent when the analysis completes (or reaches its bounded failure limit). Delivery status is persisted per incident to avoid duplicate alerts, and SMTP failures are retried with bounded backoff. SMTP credentials are never stored in incident records or logged. See [Email incident notifications](docs/13_installation.md#email-incident-notifications) for Mailtrap Sandbox and live sending setup.
+
+## Guarded service recovery
+
+The AI can create a pending restart proposal for a service that the administrator has explicitly allowlisted. The MCP process never executes service changes and never receives sudo or root privileges. A host administrator reviews and approves the exact request locally:
+
+```bash
+sudo /opt/linux-mcp-agent-server/.venv/bin/python \
+  /opt/linux-mcp-agent-server/scripts/remediation-admin.py list
+sudo /opt/linux-mcp-agent-server/.venv/bin/python \
+  /opt/linux-mcp-agent-server/scripts/remediation-admin.py approve REQUEST_ID
+```
+
+Approval requires typing an exact action-specific phrase. Requests expire, are single-use, and are recorded in the root-owned audit log at `/var/log/linux-mcp-agent/remediation.jsonl`. Service start/restart allowlists and log-cleanup directories default to empty. Log cleanup is limited to old rotated files in exact root-owned application directories and is irreversible. Process killing and arbitrary file deletion are not exposed. See [docs/13_installation.md](docs/13_installation.md#guarded-service-recovery) before enabling recovery. A safe loopback-only demo service is included.
 
 ## Architecture
 

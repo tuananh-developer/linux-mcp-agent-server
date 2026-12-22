@@ -1,6 +1,6 @@
 # Read this first
 
-**Linux MCP Agent Server** is a read-only MCP server for Linux observability. It does not host an LLM and does not implement an Agent runtime. The external Agent/MCP Client owns model selection, inference, tool selection, credentials and provider fallback.
+**Linux MCP Agent Server** is an MCP server for Linux observability, background incident detection and administrator-approved service recovery. It does not host an LLM; the external Agent/MCP Client owns model selection, inference, tool selection, credentials and provider fallback.
 
 ## Locked baseline (02/11/2026)
 
@@ -19,13 +19,13 @@ Exact direct versions are pinned in `pyproject.toml`. Generate and commit `uv.lo
 
 ## MCP interface
 
-Tools (8): `get_system_metrics`, `get_disk_usage`, `list_processes`, `read_allowed_log`, `get_network_stats`, `get_service_status`, `check_port`, `get_system_alerts`.
+Tools (14): `get_system_metrics`, `get_disk_usage`, `list_processes`, `read_allowed_log`, `get_network_stats`, `get_service_status`, `check_port`, `get_system_alerts`, `get_active_incidents`, `plan_incident_remediation`, `request_service_restart`, `request_service_start`, `preview_rotated_log_cleanup`, `request_log_cleanup`.
 
 Resource: `linux://system/summary` (system, disk and network snapshot).
 
 Prompt: `health_check`.
 
-The logs tool takes an alias only; the server maps that alias to a fixed systemd unit. Service inspection is limited by `ALLOWED_SYSTEMD_UNITS`; port checks target only `127.0.0.1`; network output omits interface addresses; alert thresholds are administrator-configurable. The project does not expose arbitrary paths, commands, process termination or service restart.
+The logs tool takes an alias only; the server maps that alias to a fixed systemd unit. Service inspection and background monitoring are limited by `ALLOWED_SYSTEMD_UNITS` and opt-in `MONITORED_SYSTEMD_UNITS`; port checks target only `127.0.0.1`; network output omits interface addresses; alert thresholds are administrator-configurable. The background monitor records CPU/RAM/disk threshold incidents and explicitly monitored service failures. The AI planner recommends bounded diagnostic/remediation steps but does not execute them. Service start/restart and rotated-log cleanup are pending proposals only and require root-admin approval; cleanup is limited to old rotated files in exact configured log directories. No arbitrary shell, process termination or arbitrary file deletion is exposed.
 
 ## Local start
 

@@ -18,6 +18,7 @@ async def test_official_client_uses_real_streamable_http_transport(
     """Exercise the ASGI app over TCP, not the SDK's in-process transport."""
     monkeypatch.setenv("APP_ENV", "development")
     monkeypatch.setenv("AUTH_MODE", "disabled")
+    monkeypatch.setenv("MONITOR_ENABLED", "false")
     monkeypatch.setenv("MCP_HOST", "127.0.0.1")
     monkeypatch.setenv("MCP_ALLOWED_ORIGINS", "")
 
@@ -61,6 +62,13 @@ async def test_official_client_uses_real_streamable_http_transport(
                     "get_service_status",
                     "check_port",
                     "get_system_alerts",
+                    "request_service_restart",
+                    "request_service_start",
+                    "request_shell_remediation",
+                    "preview_rotated_log_cleanup",
+                    "request_log_cleanup",
+                    "get_active_incidents",
+                    "plan_incident_remediation",
                 }
 
                 metrics = await client.call_tool("get_system_metrics")

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "allowed_restart_units": [],
+  "allowed_start_units": [],
+  "allowed_log_cleanup_dirs": [],
+  "log_cleanup_min_age_days": 30,
+  "max_log_cleanup_files": 100,
+  "request_ttl_seconds": 300
+}

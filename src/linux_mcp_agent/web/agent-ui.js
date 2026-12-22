@@ -37,6 +37,9 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
   let usage = { input: 0, output: 0 };
   let providerConfig = null;
   let providerKey = '';
+  let automationEnabled = false;
+  let automationOwned = false;
+  let automationSaving = false;
 
   function updateProviderPrivacyNote(remembered) {
     $('agent-privacy-note').textContent = remembered
@@ -79,6 +82,60 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
       'Content-Type': 'application/json',
       Authorization: 'Bearer ' + token,
     };
+  }
+
+  function syncAutomationToggle() {
+    const toggle = $('agent-auto-analysis');
+    if (!toggle) return;
+    const canDisable = automationEnabled && automationOwned;
+    const provider = providerConfig?.provider;
+    const canEnable = ready && providerConfig &&
+      (provider === 'ollama' || savedCredentials.has(provider));
+    toggle.disabled = automationSaving || !connected() ||
+      (!canDisable && (!canEnable || (automationEnabled && !automationOwned)));
+  }
+
+  async function refreshAutomationStatus() {
+    const toggle = $('agent-auto-analysis');
+    const status = $('agent-auto-analysis-status');
+    if (!toggle || !status) return;
+    if (!connected()) {
+      automationEnabled = false;
+      automationOwned = false;
+      toggle.checked = false;
+      toggle.disabled = true;
+      status.textContent = 'Kết nối MCP để cấu hình phân tích tự động.';
+      return;
+    }
+    try {
+      const response = await fetch('/agent/automation', {
+        method: 'GET',
+        headers: await headers(),
+        cache: 'no-store',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Không đọc được trạng thái tự động phân tích.');
+      automationEnabled = data.enabled === true;
+      automationOwned = data.managedByCurrentUser === true;
+      toggle.checked = automationEnabled;
+      if (automationEnabled && !automationOwned) {
+        status.textContent = 'Tự động phân tích đang được bật và quản lý bởi tài khoản Keycloak khác.';
+      } else if (automationEnabled) {
+        status.textContent = 'Đang bật · ' + String(data.provider || 'AI') + ' / ' +
+          String(data.model || '') + '. Sự cố mới sẽ được phân tích ở chế độ chỉ đọc.';
+      } else if (ready) {
+        status.textContent = 'Đang tắt. Có thể bật bằng provider hiện đã kiểm tra.';
+      } else {
+        status.textContent = 'Đang tắt. Hãy kiểm tra provider và lưu API key hosted đã mã hóa trên server trước khi bật.';
+      }
+    } catch (error) {
+      automationEnabled = false;
+      automationOwned = false;
+      toggle.checked = false;
+      status.textContent = 'Không đọc được trạng thái tự động phân tích: ' +
+        (error.message || 'lỗi không xác định');
+    }
+    syncAutomationToggle();
   }
 
   function appendToTranscript(node, follow = false) {
@@ -209,6 +266,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     if (!connected()) {
       ready = false;
       showModelState('idle', 'Kết nối MCP để cấu hình AI.');
+      await refreshAutomationStatus();
       return;
     }
     try {
@@ -235,6 +293,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
         providerKey = '';
         updateProviderFeedback('Đã tìm thấy API key đã lưu cho ' + PROVIDER_LABELS[provider] + '. Đang xác thực lại…', 'checking');
         await testProvider({ skipRefresh: true });
+        await refreshAutomationStatus();
         return;
       }
     } catch (error) {
@@ -250,6 +309,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
       $('provider-memory').textContent = 'Chưa lưu API key trên MCP Server';
       showModelState('unavailable', 'Chọn provider, nhập API key và kiểm tra kết nối.');
     }
+    await refreshAutomationStatus();
   }
 
   async function testProvider({ skipRefresh = false } = {}) {
@@ -320,6 +380,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
       updateProviderFeedback(data.message + ' ' + keyNote, 'success');
       $('agent-log-label').textContent = 'Cho phép gửi log tới ' + PROVIDER_LABELS[draft.provider];
       showModelState('ready', PROVIDER_LABELS[draft.provider] + ' · ' + draft.model + ' · đã kết nối');
+      await refreshAutomationStatus();
       return true;
     } catch (error) {
       providerConfig = null;
@@ -333,6 +394,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     } finally {
       button.disabled = false;
       $('agent-recheck').disabled = false;
+      syncAutomationToggle();
       if (!providerConfig && !skipRefresh) void refreshStatus();
     }
   }
@@ -413,6 +475,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
       'idle'
     );
     showModelState('unavailable', 'Đã xóa cấu hình AI provider.');
+    syncAutomationToggle();
   }
 
   $('agent-provider').addEventListener('change', () => {
@@ -453,6 +516,63 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     ready = false;
     showModelState('unavailable', 'Ollama URL đã thay đổi · cần kiểm tra lại.');
   });
+  $('agent-auto-analysis').addEventListener('change', async () => {
+    const toggle = $('agent-auto-analysis');
+    const status = $('agent-auto-analysis-status');
+    const enable = toggle.checked;
+    const previous = automationEnabled;
+    if (enable && (!ready || !providerConfig)) {
+      toggle.checked = false;
+      status.textContent = 'Hãy kiểm tra kết nối AI provider trước khi bật.';
+      syncAutomationToggle();
+      return;
+    }
+    if (enable && providerConfig.provider !== 'ollama' &&
+        !savedCredentials.has(providerConfig.provider)) {
+      toggle.checked = false;
+      status.textContent = 'Hãy bật “Lưu API key đã mã hóa trên MCP Server”, kiểm tra lại provider rồi mới bật tự động phân tích.';
+      syncAutomationToggle();
+      return;
+    }
+    automationSaving = true;
+    syncAutomationToggle();
+    status.textContent = enable ? 'Đang kiểm tra provider và bật tự động phân tích…' : 'Đang tắt tự động phân tích…';
+    try {
+      const body = enable
+        ? {
+            enabled: true,
+            provider: providerConfig.provider,
+            model: providerConfig.model,
+            ...(providerConfig.provider === 'ollama'
+              ? { base_url: providerConfig.base_url || 'http://127.0.0.1:11434' }
+              : {}),
+          }
+        : { enabled: false };
+      const response = await fetch('/agent/automation', {
+        method: 'POST',
+        headers: await headers(),
+        body: JSON.stringify(body),
+        cache: 'no-store',
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Không thể cập nhật tự động phân tích.');
+      automationEnabled = data.enabled === true;
+      automationOwned = data.managedByCurrentUser === true;
+      toggle.checked = automationEnabled;
+      status.textContent = automationEnabled
+        ? 'Đã bật · server sẽ tự phân tích incident mới. Không tự thực thi thao tác khắc phục.'
+        : 'Đã tắt tự động phân tích sự cố.';
+      toast(status.textContent);
+    } catch (error) {
+      automationEnabled = previous;
+      toggle.checked = previous;
+      status.textContent = error.message || 'Không thể cập nhật tự động phân tích.';
+    } finally {
+      automationSaving = false;
+      syncAutomationToggle();
+    }
+  });
+
   $('agent-provider-test').addEventListener('click', () => void testProvider());
   $('agent-provider-clear').addEventListener('click', () => void clearProvider({ clearSaved: true }));
   $('agent-recheck').addEventListener('click', () => void testProvider());
@@ -541,6 +661,12 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     updateProviderFeedback('Kết nối MCP để tải credential đã lưu cho tài khoản Keycloak.', 'idle');
     updateProviderPrivacyNote(false);
     $('agent-log-label').textContent = 'Cho phép AI phân tích log';
+    automationEnabled = false;
+    automationOwned = false;
+    automationSaving = false;
+    $('agent-auto-analysis').checked = false;
+    $('agent-auto-analysis').disabled = true;
+    $('agent-auto-analysis-status').textContent = 'Kết nối MCP để cấu hình phân tích tự động.';
     setRunning(false);
   }
 
@@ -565,5 +691,6 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     });
   });
   setProviderVisibility();
+  syncAutomationToggle();
   return { reset, refreshStatus };
 }
