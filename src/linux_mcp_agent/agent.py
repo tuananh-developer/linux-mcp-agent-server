@@ -501,16 +501,24 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
                     headers={"Cache-Control": "no-store"},
                 )
             current = incident.get("autoAnalysis")
+            if not isinstance(current, dict):
+                return JSONResponse(
+                    {"error": "No failed follow-up exists for this exact execution result."},
+                    status_code=409,
+                    headers={"Cache-Control": "no-store"},
+                )
+            legacy_summary = current.get("lastExecutionSummary")
+            legacy_status = current.get("lastExecutionStatus")
             if (
-                not isinstance(current, dict)
-                or current.get("followupStatus") != "failed"
+                current.get("followupStatus") != "failed"
                 or current.get("lastExecutionRequestId") != request_id
                 or not (
                     isinstance(current.get("lastExecutionResult"), dict)
                     or (
-                        isinstance(current.get("lastExecutionSummary"), str)
-                        and bool(current.get("lastExecutionSummary").strip())
-                        and current.get("lastExecutionStatus")
+                        isinstance(legacy_summary, str)
+                        and bool(legacy_summary.strip())
+                        and isinstance(legacy_status, str)
+                        and legacy_status
                         in {"completed", "failed", "timed_out", "execution_failed"}
                     )
                 )
