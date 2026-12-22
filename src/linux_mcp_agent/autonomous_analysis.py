@@ -311,7 +311,7 @@ async def analyze_one_pending_incident(
 _MAX_REMEDIATION_ITERATIONS = 6
 
 
-def _sanitize_execution_output(value: object) -> str:
+def sanitize_execution_output(value: object) -> str:
     """Bound and redact common secret formats before provider submission."""
     if not isinstance(value, str):
         return ""
@@ -459,7 +459,7 @@ async def analyze_remediation_execution(
                 "exitCode": legacy_exit_code,
                 "stdout": "",
                 "stderr": "",
-                "legacySummary": _sanitize_execution_output(legacy_summary)[:1200],
+                "legacySummary": sanitize_execution_output(legacy_summary)[:1200],
             }
         execution = {"requestId": request_id, **saved_execution}
 
@@ -471,12 +471,12 @@ async def analyze_remediation_execution(
     ):
         raise ValueError("The remediation execution result is invalid.")
 
-    stdout = _sanitize_execution_output(execution.get("stdout", ""))
-    stderr = _sanitize_execution_output(execution.get("stderr", ""))
+    stdout = sanitize_execution_output(execution.get("stdout", ""))
+    stderr = sanitize_execution_output(execution.get("stderr", ""))
     result_context = {"status": status, "exitCode": exit_code, "stdout": stdout, "stderr": stderr}
     legacy_summary = execution.get("legacySummary")
     if isinstance(legacy_summary, str) and legacy_summary.strip():
-        result_context["legacySummary"] = _sanitize_execution_output(legacy_summary)[:1200]
+        result_context["legacySummary"] = sanitize_execution_output(legacy_summary)[:1200]
     plan = build_remediation_plan(
         incident,
         allowed_restart_units=settings.allowed_restart_units,
@@ -521,7 +521,7 @@ async def analyze_remediation_execution(
 
     prompt_context = {
         "incident": json.loads(_incident_context(incident, plan)),
-        "previousCommand": _sanitize_execution_output(previous_script),
+        "previousCommand": sanitize_execution_output(previous_script),
         "previousProposalKind": current.get("proposalKind", "ai"),
         "executionResult": result_context,
     }
