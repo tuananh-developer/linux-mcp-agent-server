@@ -4,7 +4,7 @@ import json
 import stat
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, Callable, cast
+from typing import Any, cast
 
 import pytest
 
@@ -349,11 +349,7 @@ async def test_failed_approved_command_generates_next_proposal_without_executing
             log_cleanup_min_age_days=30,
         ),
     )
-    sanitize_output = cast(
-        Callable[[object], str],
-        getattr(autonomous_analysis, "_sanitize_execution_output"),
-    )
-    sanitized = sanitize_output(
+    sanitized = autonomous_analysis.sanitize_execution_output(
         "api_key=sk-12345678901234567890 Bearer abcdefghijklmnopqrstuvwxyz123456"
     )
     assert "sk-12345678901234567890" not in sanitized
