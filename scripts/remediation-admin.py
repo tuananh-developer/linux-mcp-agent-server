@@ -19,6 +19,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from linux_mcp_agent.privileged_approval import require_approved_keycloak_token
+
 from linux_mcp_agent.remediation import (
     RemediationError,
     is_valid_request_id,
@@ -34,7 +36,6 @@ from linux_mcp_agent.remediation_actions import (
     start_service_and_verify,
 )
 from linux_mcp_agent.shell_remediation import execute_approved_shell, load_shell_request
-from linux_mcp_agent.privileged_approval import require_approved_keycloak_token
 
 POLICY_FILE = Path("/etc/linux-mcp-agent/remediation-policy.json")
 REQUESTS_DIR = Path("/var/lib/linux-mcp-agent/remediation/requests")
