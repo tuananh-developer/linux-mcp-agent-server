@@ -64,6 +64,7 @@ async def test_official_client_uses_real_streamable_http_transport(
                     "get_system_alerts",
                     "request_service_restart",
                     "request_service_start",
+                    "request_shell_remediation",
                     "preview_rotated_log_cleanup",
                     "request_log_cleanup",
                     "get_active_incidents",
