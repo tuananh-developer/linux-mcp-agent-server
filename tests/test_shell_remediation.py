@@ -48,7 +48,7 @@ def test_shell_executor_runs_exact_command_and_bounds_output() -> None:
     result = shell.execute_approved_shell("printf 'approved\\n'")
     assert result["status"] == "completed"
     assert result["exitCode"] == 0
-    assert result["stdout"] == "approved\\n"
+    assert result["stdout"] == "approved\n"
 
     noisy = shell.execute_approved_shell('python3 -c \'print("A" * 20000)\'')
     assert noisy["status"] == "completed"
