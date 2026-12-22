@@ -8,7 +8,7 @@ import logging
 import subprocess
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager, suppress
-from typing import Any, Literal
+from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -385,7 +385,10 @@ def build_asgi_app(settings: Settings) -> Starlette:
             payload = json.loads(body)
         except (json.JSONDecodeError, UnicodeDecodeError):
             return JSONResponse({"error": "Approval request must contain valid JSON."}, status_code=400)
-        if not isinstance(payload, dict) or set(payload) != {"request_id", "script_sha256"}:
+        if not isinstance(payload, dict):
+            return JSONResponse({"error": "Approval request fields are invalid."}, status_code=400)
+        payload = cast(dict[str, Any], payload)
+        if set(payload) != {"request_id", "script_sha256"}:
             return JSONResponse({"error": "Approval request fields are invalid."}, status_code=400)
         request_id = payload.get("request_id")
         script_sha256 = payload.get("script_sha256")
