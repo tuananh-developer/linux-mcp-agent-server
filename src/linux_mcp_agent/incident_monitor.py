@@ -16,7 +16,7 @@ import tempfile
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from linux_mcp_agent.config import Settings
 from linux_mcp_agent.diagnostics import get_service_status, get_system_alerts
@@ -367,12 +367,13 @@ class IncidentStore:
             if last_execution_result is not None:
                 if not isinstance(last_execution_result, dict):
                     raise ValueError("Invalid last execution result")
-                if set(last_execution_result) - {"status", "exitCode", "stdout", "stderr", "legacySummary"}:
+                execution_result = cast(dict[str, Any], last_execution_result)
+                if set(execution_result) - {"status", "exitCode", "stdout", "stderr", "legacySummary"}:
                     raise ValueError("Unexpected last execution result fields")
-                result_status = last_execution_result.get("status")
-                result_exit_code = last_execution_result.get("exitCode")
-                result_stdout = last_execution_result.get("stdout")
-                result_stderr = last_execution_result.get("stderr")
+                result_status = execution_result.get("status")
+                result_exit_code = execution_result.get("exitCode")
+                result_stdout = execution_result.get("stdout")
+                result_stderr = execution_result.get("stderr")
                 if (
                     result_status not in {"completed", "failed", "timed_out", "execution_failed"}
                     or (result_exit_code is not None and type(result_exit_code) is not int)
@@ -386,7 +387,7 @@ class IncidentStore:
                     "stdout": result_stdout,
                     "stderr": result_stderr,
                 }
-                legacy_result_summary = last_execution_result.get("legacySummary")
+                legacy_result_summary = execution_result.get("legacySummary")
                 if legacy_result_summary is not None:
                     if not isinstance(legacy_result_summary, str) or len(legacy_result_summary) > 1200:
                         raise ValueError("Invalid legacy execution summary")
