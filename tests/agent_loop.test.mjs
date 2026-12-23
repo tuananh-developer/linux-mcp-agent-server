@@ -32,7 +32,7 @@ test('does not execute unknown tools or logs without user consent', async () => 
 
 test('bounded loop rolls back unfinished conversations', async () => {
   const runner = new AgentRunner({ tools: () => [], execute: async () => {}, generate: async () => ({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'unknown', arguments: {} } }] } }) });
-  await assert.rejects(runner.run('loop'), /12 vòng suy luận/);
+  await assert.rejects(runner.run('loop'), /giới hạn 10 lần gọi tool/);
   assert.equal(runner.running, false); assert.deepEqual(runner.messages, []);
 });
 
