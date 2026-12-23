@@ -148,6 +148,7 @@ class ProviderGateway:
                 429: "Đã chạm giới hạn quota hoặc tốc độ API. Kiểm tra billing và thử lại.",
             }
             detail = ""
+            provider_code = ""
             try:
                 error_body = json.loads(exc.read(16_384))
                 if isinstance(error_body, dict):
@@ -156,17 +157,30 @@ class ProviderGateway:
                         raw_detail = provider_error.get("message")
                         if isinstance(raw_detail, str):
                             detail = raw_detail
+                        raw_code = provider_error.get("code")
+                        if isinstance(raw_code, str):
+                            provider_code = raw_code
                     elif isinstance(provider_error, str):
                         detail = provider_error
-                    elif isinstance(error_body.get("detail"), str):
+                    if not detail and isinstance(error_body.get("detail"), str):
                         detail = error_body["detail"]
-                    elif isinstance(error_body.get("title"), str):
+                    if not detail and isinstance(error_body.get("title"), str):
                         detail = error_body["title"]
+
+                    # Cloudflare may return an error envelope without an "error" object.
+                    if not provider_code:
+                        raw_code = error_body.get("error_name", error_body.get("error_code"))
+                        if isinstance(raw_code, (str, int)):
+                            provider_code = str(raw_code)
             except (OSError, json.JSONDecodeError, UnicodeDecodeError):
                 pass
-            if self.settings.api_key and detail:
+            if self.settings.api_key:
                 detail = detail.replace(self.settings.api_key, "[đã ẩn]")
+                provider_code = provider_code.replace(self.settings.api_key, "[đã ẩn]")
             detail = re.sub(r"\s+", " ", detail).strip()[:500]
+            provider_code = re.sub(r"\s+", " ", provider_code).strip()[:120]
+            if provider_code:
+                detail = f"{detail} (code: {provider_code})" if detail else f"code: {provider_code}"
             message = messages.get(exc.code, f"Nhà cung cấp AI trả về HTTP {exc.code}.")
             if exc.code in {400, 403} and detail:
                 message = f"{message} Chi tiết từ nhà cung cấp: {detail}"
