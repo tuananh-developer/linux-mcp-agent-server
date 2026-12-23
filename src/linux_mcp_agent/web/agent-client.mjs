@@ -38,7 +38,7 @@ export class AgentRunner {
           let result;
           try {
             if (!this.tools().some(tool => tool.name === name)) throw new Error('Tool không được server công bố.');
-            if (['read_allowed_log', 'analyze_ssh_logs'].includes(name) && !allowLogs) throw new Error('Người dùng chưa cho phép AI đọc log.');
+            if (['read_allowed_log', 'analyze_ssh_logs', 'search_allowed_logs'].includes(name) && !allowLogs) throw new Error('Người dùng chưa cho phép AI đọc log.');
             if (!args || Array.isArray(args) || typeof args !== 'object') throw new Error('Tham số tool không hợp lệ.');
             result = await this.execute(name, args);
             check();
