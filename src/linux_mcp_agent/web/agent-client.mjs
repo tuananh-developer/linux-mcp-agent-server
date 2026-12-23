@@ -14,6 +14,7 @@ export class AgentRunner {
     this.running = true;
     this.messages.push({ role: 'user', content: text });
     let calls = 0;
+    let emptyFinalRetries = 0;
     try {
       for (let round = 0; round < 5; round += 1) {
         check(); this.onEvent({ type: 'thinking', round: round + 1 });
@@ -24,7 +25,18 @@ export class AgentRunner {
         if (!Array.isArray(requested) || requested.length > 4) throw new Error('Model gọi quá nhiều tool trong một bước.');
         this.messages.push(message);
         if (!requested.length) {
-          if (!message.content.trim()) throw new Error('Model trả về câu trả lời trống. Hãy thử lại.');
+          if (!message.content.trim()) {
+            const hasToolResults = this.messages.some(item => item.role === 'tool');
+            if (hasToolResults && emptyFinalRetries < 1) {
+              emptyFinalRetries += 1;
+              this.messages.push({
+                role: 'user',
+                content: 'The MCP tool results are available above, but your previous final response was empty. Please answer the original request using those results. Do not repeat tool calls unless a required result is missing; state any limitation clearly.',
+              });
+              continue;
+            }
+            throw new Error('Model trả về câu trả lời trống. Hãy thử lại.');
+          }
           this.onEvent({ type: 'answer', text: message.content });
           return message.content;
         }
