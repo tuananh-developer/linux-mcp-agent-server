@@ -92,7 +92,7 @@ async def test_background_worker_analyzes_new_incident_without_tools(
         return {
             "message": {
                 "role": "assistant",
-                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.\\n\\n```bash\\n/usr/bin/systemctl is-active demo.service\\n```",
+                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.\n\n```bash\n/usr/bin/systemctl is-active demo.service\n```",
                 "tool_calls": [],
             }
         }
@@ -120,7 +120,7 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     assert "previous completion contained no visible assistant text" in observed["prompts"][1]
     assert "demo.service" in observed["prompts"][1]
     assert "not-persisted-test-key" not in observed["prompts"][1]
-    assert "read_allowed_log" not in observed["prompt"]
+    assert "read_allowed_log" not in observed["prompts"][1]
 
     assert await analyze_one_pending_incident(settings, incidents, automation) is False
 
