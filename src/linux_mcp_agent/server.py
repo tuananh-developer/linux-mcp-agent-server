@@ -28,6 +28,7 @@ from linux_mcp_agent.autonomous_analysis import autonomous_analysis_loop
 from linux_mcp_agent.config import Settings
 from linux_mcp_agent.dashboard import dashboard_routes
 from linux_mcp_agent.diagnostics import (
+    NotAllowedError,
     check_port,
     get_network_stats,
     get_service_status,
@@ -166,12 +167,19 @@ def build_mcp_server(
     @mcp.tool(name="get_service_status")
     async def get_service_status_tool(unit: str) -> dict[str, object]:
         """Read status for an administrator-allowlisted systemd .service unit only."""
-        return await asyncio.to_thread(
-            get_service_status,
-            unit,
-            settings.allowed_systemd_units,
-            settings.systemctl_path,
-        )
+        try:
+            return await asyncio.to_thread(
+                get_service_status,
+                unit,
+                settings.allowed_systemd_units,
+                settings.systemctl_path,
+            )
+        except NotAllowedError:
+            return {
+                "status": "not_allowlisted",
+                "unit": unit,
+                "message": "The requested systemd unit is not in the administrator allowlist.",
+            }
 
     @mcp.tool(name="check_port")
     async def check_port_tool(port: int) -> dict[str, object]:
