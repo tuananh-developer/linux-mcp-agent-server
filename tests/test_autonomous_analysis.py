@@ -79,7 +79,7 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     ) -> dict[str, Any]:
         observed["api_key"] = self.settings.api_key
         observed["tools"] = tools
-        observed["prompts"] = observed.get("prompts", []) + [messages[0]["content"]]
+        observed["prompts"] = [*observed.get("prompts", []), messages[0]["content"]]
         call_count = len(observed["prompts"])
         if call_count == 1:
             return {
