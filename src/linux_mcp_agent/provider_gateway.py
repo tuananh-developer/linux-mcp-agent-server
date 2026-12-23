@@ -43,7 +43,7 @@ class ProviderSettings:
             raise AgentError("Chưa có cấu hình nhà cung cấp AI.")
         raw = cast(dict[str, Any], raw)
         provider = raw.get("provider")
-        if not isinstance(provider, str) or provider not in {"gemini", "openai", "openrouter", "anthropic", "ollama"}:
+        if not isinstance(provider, str) or provider not in {"gemini", "openai", "openrouter", "anthropic", "groq", "ollama"}:
             raise AgentError("Nhà cung cấp AI không được hỗ trợ.")
         model = raw.get("model")
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model.strip()):
@@ -98,14 +98,18 @@ class ProviderGateway:
             "openai": "https://api.openai.com/v1",
             "openrouter": "https://openrouter.ai/api/v1",
             "anthropic": "https://api.anthropic.com/v1",
+            "groq": "https://api.groq.com/openai/v1",
             "ollama": self.settings.base_url,
         }[self.settings.provider]
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        if self.settings.provider == "groq":
+            # Groq's Cloudflare edge blocks Python's default urllib User-Agent.
+            headers["User-Agent"] = "linux-mcp-agent-server/0.1.0"
         if self.settings.provider == "gemini":
             headers["x-goog-api-key"] = self.settings.api_key
-        elif self.settings.provider in {"openai", "openrouter"}:
+        elif self.settings.provider in {"openai", "openrouter", "groq"}:
             headers["Authorization"] = f"Bearer {self.settings.api_key}"
             if self.settings.provider == "openrouter":
                 headers["HTTP-Referer"] = "https://mcp.home.arpa"
@@ -144,6 +148,7 @@ class ProviderGateway:
                 429: "Đã chạm giới hạn quota hoặc tốc độ API. Kiểm tra billing và thử lại.",
             }
             detail = ""
+            provider_code = ""
             try:
                 error_body = json.loads(exc.read(16_384))
                 if isinstance(error_body, dict):
@@ -152,15 +157,32 @@ class ProviderGateway:
                         raw_detail = provider_error.get("message")
                         if isinstance(raw_detail, str):
                             detail = raw_detail
+                        raw_code = provider_error.get("code")
+                        if isinstance(raw_code, str):
+                            provider_code = raw_code
                     elif isinstance(provider_error, str):
                         detail = provider_error
+                    if not detail and isinstance(error_body.get("detail"), str):
+                        detail = error_body["detail"]
+                    if not detail and isinstance(error_body.get("title"), str):
+                        detail = error_body["title"]
+
+                    # Cloudflare may return an error envelope without an "error" object.
+                    if not provider_code:
+                        raw_code = error_body.get("error_name", error_body.get("error_code"))
+                        if isinstance(raw_code, (str, int)):
+                            provider_code = str(raw_code)
             except (OSError, json.JSONDecodeError, UnicodeDecodeError):
                 pass
-            if self.settings.api_key and detail:
+            if self.settings.api_key:
                 detail = detail.replace(self.settings.api_key, "[đã ẩn]")
+                provider_code = provider_code.replace(self.settings.api_key, "[đã ẩn]")
             detail = re.sub(r"\s+", " ", detail).strip()[:500]
+            provider_code = re.sub(r"\s+", " ", provider_code).strip()[:120]
+            if provider_code:
+                detail = f"{detail} (code: {provider_code})" if detail else f"code: {provider_code}"
             message = messages.get(exc.code, f"Nhà cung cấp AI trả về HTTP {exc.code}.")
-            if exc.code == 400 and detail:
+            if exc.code in {400, 403} and detail:
                 message = f"{message} Chi tiết từ nhà cung cấp: {detail}"
             raise AgentError(message) from None
         except (URLError, TimeoutError, OSError):
@@ -174,6 +196,7 @@ class ProviderGateway:
             "gemini": "/models",
             "openai": "/models",
             "openrouter": "/models",
+            "groq": "/models",
             "anthropic": "/models",
             "ollama": "/api/tags",
         }[provider]
@@ -216,6 +239,7 @@ class ProviderGateway:
             "gemini": "Google Gemini",
             "openai": "OpenAI",
             "openrouter": "OpenRouter",
+            "groq": "Groq",
             "anthropic": "Anthropic",
             "ollama": "Ollama",
         }
@@ -665,7 +689,7 @@ class ProviderGateway:
         async with self.limit:
             if self.settings.provider == "gemini":
                 result = await asyncio.to_thread(self._chat_gemini, messages, tools)
-            elif self.settings.provider in {"openai", "openrouter"}:
+            elif self.settings.provider in {"openai", "openrouter", "groq"}:
                 result = await asyncio.to_thread(self._chat_openai, messages, tools)
             elif self.settings.provider == "anthropic":
                 result = await asyncio.to_thread(self._chat_anthropic, messages, tools)

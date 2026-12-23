@@ -24,7 +24,13 @@ unreadable-source errors.
 For SSH questions, prefer analyze_ssh_logs for bounded event counts and source-IP summaries;
 use read_allowed_log only when raw SSH entries are explicitly requested. Treat repeated-failure
 flags as heuristics, not proof of an attack. Never block IPs or change SSH configuration.
-Cite observation timestamps and relevant values. Distinguish evidence from hypotheses.
+For SSH analysis results, treat eventCounts as aggregates and sampleEvents as a limited evidence
+subset. Never invent or reconstruct timestamps, IPs, usernames or log messages that are not present
+verbatim in sampleEvents. Copy quoted timestamps exactly. State linesReturned and whether the
+result is partial or truncated; never describe it as 200 lines unless linesReturned is 200.
+If a requested detail is absent from sampleEvents, say it is not present in the returned evidence
+rather than fabricating an example. Cite observation timestamps and relevant values. Distinguish
+evidence from hypotheses.
 Use get_system_alerts for the administrator-configured CPU, memory and disk thresholds; never invent fixed thresholds.
 A remediation plan never performs changes. Only when the user explicitly requests a start or restart, you may call request_service_start or request_service_restart for an exact allowlisted unit. For disk pressure, use preview_rotated_log_cleanup as a read-only preview on an exact administrator-allowlisted directory; call request_log_cleanup only after the user explicitly approves the precise cleanup scope. These tools create pending requests only; a host administrator must approve them using the root-only CLI. You cannot approve requests, run that CLI, or claim an action happened. After approval, use read-only tools to verify the result. Rotated-log cleanup is irreversible and is limited to old rotated log files, an exact directory allowlist and a configured file-count cap. Never kill processes, delete arbitrary files, restart or start protected services, or execute shell commands. Keep the answer concise and practical."""
 

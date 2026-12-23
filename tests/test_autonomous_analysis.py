@@ -17,6 +17,14 @@ from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.provider_gateway import ProviderGateway
 
 
+def test_automatic_analysis_config_accepts_groq(tmp_path: Path) -> None:
+    store = AutoAnalysisConfigStore(tmp_path / "state" / "auto-analysis.json")
+    enabled = store.enable("keycloak-subject", "groq", "openai/gpt-oss-20b")
+    assert enabled["enabled"] is True
+    assert enabled["provider"] == "groq"
+    assert enabled["model"] == "openai/gpt-oss-20b"
+
+
 def test_automatic_analysis_config_is_private_and_contains_no_api_key(tmp_path: Path) -> None:
     path = tmp_path / "state" / "auto-analysis.json"
     store = AutoAnalysisConfigStore(path)

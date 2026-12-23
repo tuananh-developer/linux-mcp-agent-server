@@ -16,10 +16,12 @@ def test_vault_encrypts_and_isolates_credentials_by_subject(tmp_path: Path) -> N
 
     vault.put("keycloak-user-a", "openrouter", "openrouter/free", "sk-or-a-secret")
     vault.put("keycloak-user-a", "gemini", "gemini-3.8-flash", "gemini-a-secret")
+    vault.put("keycloak-user-a", "groq", "openai/gpt-oss-20b", "groq-a-secret")
 
     stored = store_path.read_text(encoding="utf-8")
     assert "sk-or-a-secret" not in stored
     assert "gemini-a-secret" not in stored
+    assert "groq-a-secret" not in stored
     assert "keycloak-user-a" not in stored
     assert (store_path.stat().st_mode & 0o777) == 0o600
     assert (store_path.parent.stat().st_mode & 0o777) == 0o700
@@ -30,9 +32,15 @@ def test_vault_encrypts_and_isolates_credentials_by_subject(tmp_path: Path) -> N
         "api_key": "sk-or-a-secret",
     }
     assert vault.get("keycloak-user-b", "openrouter") is None
+    assert vault.get("keycloak-user-a", "groq") == {
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "api_key": "groq-a-secret",
+    }
     assert [item["provider"] for item in vault.list_for_subject("keycloak-user-a")] == [
         "gemini",
         "openrouter",
+        "groq",
     ]
     assert vault.list_for_subject("keycloak-user-b") == []
 

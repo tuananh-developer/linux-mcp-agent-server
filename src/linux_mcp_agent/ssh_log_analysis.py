@@ -7,8 +7,15 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, cast
 
-_IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
-_IPV6_RE = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
+_IP_TOKEN = r"(?:\[[0-9a-fA-F:]+\]|(?:\d{1,3}\.){3}\d{1,3}|[0-9a-fA-F:]{2,})"
+_REMOTE_IP_PATTERNS = (
+    re.compile(rf"\b(?:from\s+|rhost=)({_IP_TOKEN})", re.IGNORECASE),
+    re.compile(
+        rf"\b(?:Connection closed by|Disconnected from)"
+        rf"(?:\s+(?:authenticating\s+)?user\s+\S+)?\s+({_IP_TOKEN})\s+port\b",
+        re.IGNORECASE,
+    ),
+)
 _EVENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("accepted_password", re.compile(r"\bAccepted password for\b", re.IGNORECASE)),
     ("accepted_publickey", re.compile(r"\bAccepted publickey for\b", re.IGNORECASE)),
@@ -48,13 +55,17 @@ def _classify(message: str) -> str:
 
 
 def _source_ip(message: str) -> str | None:
-    """Return the first valid IP address present in a journal message."""
-    candidates = [*_IPV4_RE.findall(message), *_IPV6_RE.findall(message)]
-    for candidate in candidates:
-        try:
-            return str(ipaddress.ip_address(candidate.strip("[]")))
-        except ValueError:
-            continue
+    """Return a remote peer IP only when the log uses an explicit peer marker.
+
+    Do not treat listener bind addresses such as 0.0.0.0 or :: as client IPs.
+    """
+    for pattern in _REMOTE_IP_PATTERNS:
+        for match in pattern.finditer(message):
+            candidate = match.group(1).strip("[]")
+            try:
+                return str(ipaddress.ip_address(candidate))
+            except ValueError:
+                continue
     return None
 
 
