@@ -249,11 +249,17 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
 
     server = build_mcp_server(settings)
     async with Client(server) as client:
-        denied = await client.call_tool("read_allowed_log",
-            "analyze_ssh_logs", {"alias": "ssh", "lines": 5})
-        assert denied.is_error is True
-        error_text = " ".join(str(getattr(item, "text", "")) for item in denied.content)
-        assert "INSUFFICIENT_SCOPE" in error_text
+        log_calls = [
+            ("read_allowed_log", {"alias": "ssh", "lines": 5}),
+            ("analyze_ssh_logs", {"lines": 5}),
+        ]
+        for tool_name, arguments in log_calls:
+            denied = await client.call_tool(tool_name, arguments)
+            assert denied.is_error is True, tool_name
+            error_text = " ".join(
+                str(getattr(item, "text", "")) for item in denied.content
+            )
+            assert "INSUFFICIENT_SCOPE" in error_text
         assert invoked is False
 
         # Now grant mcp.logs.read:
@@ -267,9 +273,9 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
                 resource="https://mcp.home.arpa/mcp",
             ),
         )
-        allowed = await client.call_tool("read_allowed_log",
-            "analyze_ssh_logs", {"alias": "ssh", "lines": 5})
-        assert allowed.is_error is not True
+        for tool_name, arguments in log_calls:
+            allowed = await client.call_tool(tool_name, arguments)
+            assert allowed.is_error is not True, tool_name
         assert invoked is True
 
 
