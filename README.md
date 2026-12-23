@@ -44,7 +44,8 @@ The server exposes:
 | Tool | `get_system_metrics` | CPU, memory, load average and uptime |
 | Tool | `get_disk_usage` | Allowlisted filesystem capacity |
 | Tool | `list_processes` | Bounded PID/name/CPU/RAM snapshot |
-| Tool | `read_allowed_log` | Allowlisted journald unit aliases only |
+| Tool | `read_allowed_log` | Read one administrator-allowlisted journald unit or file alias |
+| Tool | `search_allowed_logs` | Search bounded recent entries across selected or all configured log aliases |
 | Tool | `analyze_ssh_logs` | Read-only SSH authentication summary, source-IP grouping and suspicious-pattern heuristics |
 | Tool | `get_network_stats` | Per-interface traffic counters and link state |
 | Tool | `get_service_status` | Read-only status of allowlisted systemd services |
@@ -62,13 +63,36 @@ The server exposes:
 The AI assistant is optional and supports user-selected Gemini, OpenAI, OpenRouter, Anthropic, or local Ollama models. Hosted provider API keys can be saved per Keycloak subject in a server-side AES-256-GCM encrypted credential vault. Production systemd installs deliver the master key through systemd credentials; demo mode keeps a per-installation key in the signed-in user's private config directory. Ollama does not require an API key. The dashboard itself does not require an LLM, database, or provider API key. The MCP service has no service-mutation privilege and exposes no arbitrary shell. A separate root-only CLI can execute only one-time, unexpired, explicitly approved restarts from a root-owned allowlist; SSH, the MCP service, network managers and container runtimes are protected. No process command line or environment values are exposed.
 
 
+## Multi-source system and application log search
+
+The Assistant also exposes `search_allowed_logs` for general troubleshooting. With aliases omitted, it searches every configured source; a user can also ask about a particular alias. The tool supports systemd journal sources (one exact service unit or the complete journal) and individual administrator-configured regular files. Searches use a bounded recent sample, optional literal text matching, per-source summaries, output caps and credential redaction. It never accepts a filesystem path, shell command, unit name or regular expression from the model.
+
+The default example includes `system-journal` alongside the specific `ssh`, `system-logind` and `systemd-networkd` aliases. This makes a bounded search across the system journal available on deployments that use the example configuration. To add a file log, an administrator can add an alias such as:
+
+```json
+{
+  "auth-file": {
+    "type": "file",
+    "path": "/var/log/auth.log"
+  },
+  "application-file": {
+    "type": "file",
+    "path": "/opt/my-app/logs/application.log"
+  }
+}
+```
+
+The file must exist, be readable by the MCP service account and be a regular file. Symlinks are rejected. Keep `/etc/linux-mcp-agent/log-sources.json` root-owned and writable only by an administrator; restart `linux-mcp-agent.service` after changes. On Ubuntu, `/var/log/auth.log` and `/var/log/syslog` may require an explicit, reviewed group/permission decision (commonly the `adm` group); the installer does not broaden file permissions automatically. Unreadable sources are reported as per-source errors rather than silently treated as empty logs.
+
+The Assistant requires the existing **Cho phép AI phân tích log** checkbox and Keycloak `mcp.logs.read` scope for all three log tools. Log-derived results and the conversation are sent to the selected AI provider only after the user enables consent. Search results are contextual evidence, not a complete forensic archive. See [the SSH log analysis guide](docs/15_ssh_log_analysis.md) for the SSH-specific analyzer and [system log search guide](docs/16_system_log_search.md) for source configuration and limits.
+
 ## SSH log analysis and follow-up questions
 
 The Assistant can analyze the administrator-allowlisted `ssh` journald alias with `analyze_ssh_logs`. It summarizes failed and successful authentication events, invalid-user attempts, connection/protocol events, and the most active source IPs. Repeated-failure flags are bounded heuristics for operator review, not proof of an attack. The result is read-only; the tool never blocks addresses or changes SSH configuration.
 
 To use it, sign in with a token that includes `mcp.logs.read`, enable **Cho phép AI phân tích log** in the Assistant, and ask for an SSH log analysis. The same chat can answer follow-up questions from the returned summary. Raw log access remains available through `read_allowed_log` when explicitly requested. Both tools read only configured journald aliases, have bounded output/time limits and redact common credentials before returning data. Logs are sent to the selected AI provider only when the user enables log access and asks a log-related question.
 
-The default `config/log-sources.example.json` maps alias `ssh` to `ssh.service`; production installs copy it to `/etc/linux-mcp-agent/log-sources.json`. This reads the systemd journal for that unit. It does not automatically read every file under `/var/log` (for example, a separate `/var/log/auth.log` file is not included unless a future, separately allowlisted file reader is added). See [the SSH log analysis guide](docs/15_ssh_log_analysis.md) for consent, access limits and interpretation.
+The default `config/log-sources.example.json` includes the SSH unit alias and a bounded `system-journal` alias; production installs copy it to `/etc/linux-mcp-agent/log-sources.json`. File logs such as `/var/log/auth.log` are supported only after an administrator adds an explicit file alias. See [the SSH log analysis guide](docs/15_ssh_log_analysis.md) and [system log search guide](docs/16_system_log_search.md).
 
 
 ## Background incident monitoring and AI planning
