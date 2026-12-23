@@ -32,6 +32,7 @@ async def test_server_registers_the_required_mcp_interface(
         "list_processes",
         "read_allowed_log",
             "analyze_ssh_logs",
+            "search_allowed_logs",
         "get_network_stats",
         "get_service_status",
         "check_port",
@@ -79,6 +80,20 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
         }
 
     monkeypatch.setattr("linux_mcp_agent.server.read_allowed_log", fake_ssh_log)
+
+    def fake_search_logs(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "sourcesSearched": ["ssh"],
+            "sourceSummaries": [{"alias": "ssh", "sourceType": "systemd-journal", "entriesRead": 1, "matches": 1, "truncated": False}],
+            "query": "failed",
+            "matchesReturned": 1,
+            "matches": [{"alias": "ssh", "message": "Failed password for root"}],
+            "errors": [],
+            "truncated": False,
+            "status": "ok",
+        }
+
+    monkeypatch.setattr("linux_mcp_agent.server.search_allowed_logs", fake_search_logs)
     server = build_mcp_server(settings)
 
     # Client(server) uses the SDK's in-process MCP transport. The deployed
@@ -94,6 +109,7 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "list_processes",
             "read_allowed_log",
             "analyze_ssh_logs",
+            "search_allowed_logs",
             "get_network_stats",
             "get_service_status",
             "check_port",
@@ -121,6 +137,7 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             ("check_port", {"port": 1}),
             ("get_system_alerts", {}),
             ("analyze_ssh_logs", {"lines": 5}),
+            ("search_allowed_logs", {"query": "failed", "lines_per_source": 5}),
         ]
         for name, arguments in tool_calls:
             result = await client.call_tool(name, arguments)
@@ -234,6 +251,7 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
         return {"logName": "ssh", "linesReturned": 0, "content": [], "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.read_allowed_log", fake_read_allowed_log)
+    monkeypatch.setattr("linux_mcp_agent.server.search_allowed_logs", fake_read_allowed_log)
 
     # Token has mcp.read only, missing mcp.logs.read:
     monkeypatch.setattr(
@@ -252,6 +270,7 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
         log_calls = [
             ("read_allowed_log", {"alias": "ssh", "lines": 5}),
             ("analyze_ssh_logs", {"lines": 5}),
+            ("search_allowed_logs", {"query": "failed", "lines_per_source": 5}),
         ]
         for tool_name, arguments in log_calls:
             denied = await client.call_tool(tool_name, arguments)
