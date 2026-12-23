@@ -10,6 +10,7 @@ from mcp.server.auth.provider import AccessToken
 from starlette.routing import Mount, Route
 
 from linux_mcp_agent.config import Settings
+from linux_mcp_agent.diagnostics import NotAllowedError
 from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.server import build_asgi_app, build_mcp_server
 
@@ -56,9 +57,14 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
+    monkeypatch.setenv("ALLOWED_SYSTEMD_UNITS", "ssh.service")
     settings = Settings.from_env()
 
-    def fake_service_status(unit: str, *_args: Any) -> dict[str, object]:
+    def fake_service_status(
+        unit: str, allowed_units: tuple[str, ...], *_args: Any
+    ) -> dict[str, object]:
+        if unit not in allowed_units:
+            raise NotAllowedError("The requested systemd unit is not allowlisted")
         return {"unit": unit, "activeState": "active", "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.get_service_status", fake_service_status)
@@ -143,6 +149,15 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             result = await client.call_tool(name, arguments)
             assert result.is_error is not True, name
             assert result.content, name
+
+        denied_service = await client.call_tool(
+            "get_service_status", {"unit": "not-allowlisted.service"}
+        )
+        assert denied_service.is_error is not True
+        denied_service_text = " ".join(
+            str(getattr(item, "text", "")) for item in denied_service.content
+        )
+        assert "not_allowlisted" in denied_service_text
 
         incident = IncidentStore(settings.monitor_incidents_dir).reconcile(
             [
