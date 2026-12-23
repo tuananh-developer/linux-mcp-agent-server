@@ -104,6 +104,9 @@ class ProviderGateway:
 
     def _headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
+        if self.settings.provider == "groq":
+            # Groq's Cloudflare edge blocks Python's default urllib User-Agent.
+            headers["User-Agent"] = "linux-mcp-agent-server/0.1.0"
         if self.settings.provider == "gemini":
             headers["x-goog-api-key"] = self.settings.api_key
         elif self.settings.provider in {"openai", "openrouter", "groq"}:
@@ -155,6 +158,10 @@ class ProviderGateway:
                             detail = raw_detail
                     elif isinstance(provider_error, str):
                         detail = provider_error
+                    elif isinstance(error_body.get("detail"), str):
+                        detail = error_body["detail"]
+                    elif isinstance(error_body.get("title"), str):
+                        detail = error_body["title"]
             except (OSError, json.JSONDecodeError, UnicodeDecodeError):
                 pass
             if self.settings.api_key and detail:
