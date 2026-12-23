@@ -1,6 +1,8 @@
 import { AgentRunner } from './agent-client.mjs';
 import { parseMarkdown } from './markdown.mjs';
 
+const LOG_ANALYSIS_HANDOFF_KEY = 'linux-observatory.pending-log-analysis';
+
 const PROVIDER_DEFAULTS = {
   gemini: 'gemini-3.8-flash',
   openai: 'gpt-4.1-mini',
@@ -40,6 +42,48 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
   let automationEnabled = false;
   let automationOwned = false;
   let automationSaving = false;
+  let pendingLogAnalysis = null;
+  let pendingLogAnalysisPrepared = false;
+  let pendingLogAnalysisSubmitted = false;
+
+  function takePendingLogAnalysis() {
+    try {
+      const raw = sessionStorage.getItem(LOG_ANALYSIS_HANDOFF_KEY);
+      if (!raw) return null;
+      sessionStorage.removeItem(LOG_ANALYSIS_HANDOFF_KEY);
+      const value = JSON.parse(raw);
+      if (!value || typeof value.alias !== 'string' ||
+          value.alias.length < 1 || value.alias.length > 64 ||
+          !Number.isInteger(value.lines) || value.lines < 1 || value.lines > 200 ||
+          !Number.isFinite(value.createdAt) || Date.now() - value.createdAt > 300000 ||
+          value.createdAt > Date.now()) return null;
+      return { alias: value.alias, lines: value.lines };
+    } catch {
+      return null;
+    }
+  }
+
+  function preparePendingLogAnalysis() {
+    if (!connected() || pendingLogAnalysisPrepared) return;
+    pendingLogAnalysis = takePendingLogAnalysis();
+    if (!pendingLogAnalysis) return;
+    pendingLogAnalysisPrepared = true;
+    consent.checked = true;
+    const { alias, lines } = pendingLogAnalysis;
+    input.value = alias.toLowerCase() === 'ssh'
+      ? 'Phân tích log SSH gần nhất từ alias ssh, tối đa ' + lines +
+        ' dòng. Thống kê đăng nhập thành công/thất bại, nhóm theo IP nguồn, nêu các lần SSH dừng/khởi động, đánh giá dấu hiệu bất thường và phân biệt bằng chứng với giả thuyết. Không tự thay đổi hệ thống.'
+      : 'Tìm và phân tích lỗi trong alias log "' + alias + '" với tối đa ' + lines +
+        ' dòng gần nhất. Tóm tắt theo thời gian, phân loại lỗi/cảnh báo, nêu bằng chứng, mức độ ảnh hưởng và hướng kiểm tra an toàn. Không tự thay đổi hệ thống.';
+    toast('Đã nhận yêu cầu phân tích log. Đang kiểm tra AI provider trước khi gửi.');
+  }
+
+  function submitPendingLogAnalysis() {
+    if (!pendingLogAnalysisPrepared || pendingLogAnalysisSubmitted ||
+        !connected() || !ready || !consent.checked || runner.running) return;
+    pendingLogAnalysisSubmitted = true;
+    $('chat-form').requestSubmit();
+  }
 
   function updateProviderPrivacyNote(remembered) {
     $('agent-privacy-note').textContent = remembered
@@ -269,6 +313,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
       await refreshAutomationStatus();
       return;
     }
+    preparePendingLogAnalysis();
     try {
       await loadSavedCredentials();
       const currentProvider = $('agent-provider').value;
@@ -396,6 +441,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
       $('agent-recheck').disabled = false;
       syncAutomationToggle();
       if (!providerConfig && !skipRefresh) void refreshStatus();
+      if (ready) submitPendingLogAnalysis();
     }
   }
 
@@ -671,6 +717,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
   }
 
   consent.addEventListener('change', () => {
+    if (pendingLogAnalysisPrepared && consent.checked) submitPendingLogAnalysis();
     if (runner.running || transcript.hidden) return;
     runner.clear();
     clearTranscript();
