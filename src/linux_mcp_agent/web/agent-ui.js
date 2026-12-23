@@ -8,6 +8,7 @@ const PROVIDER_DEFAULTS = {
   openai: 'gpt-4.1-mini',
   openrouter: 'openrouter/free',
   anthropic: 'claude-sonnet-4-6',
+  groq: 'openai/gpt-oss-20b',
   ollama: 'qwen3:4b',
 };
 const PROVIDER_LABELS = {
@@ -15,6 +16,7 @@ const PROVIDER_LABELS = {
   openai: 'OpenAI',
   openrouter: 'OpenRouter (free model)',
   anthropic: 'Anthropic Claude',
+  groq: 'Groq',
   ollama: 'Ollama',
 };
 let savedCredentials = new Map();
