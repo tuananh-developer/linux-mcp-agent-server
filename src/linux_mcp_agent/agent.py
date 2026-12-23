@@ -610,7 +610,7 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
                 gateway = legacy_gateway
             tools = [{"type": "function", "function": {"name": t.name,
                       "description": t.description or "", "parameters": t.input_schema}}
-                     for t in await mcp.list_tools() if allow_logs or t.name != "read_allowed_log"]
+                     for t in await mcp.list_tools() if allow_logs or t.name not in {"read_allowed_log", "analyze_ssh_logs"}]
             async with provider_limit:
                 result = await gateway.chat(messages, tools)
             return JSONResponse(result, headers={"Cache-Control": "no-store"})
