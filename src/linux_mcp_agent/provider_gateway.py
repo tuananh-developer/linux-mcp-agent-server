@@ -161,7 +161,7 @@ class ProviderGateway:
                 detail = detail.replace(self.settings.api_key, "[đã ẩn]")
             detail = re.sub(r"\s+", " ", detail).strip()[:500]
             message = messages.get(exc.code, f"Nhà cung cấp AI trả về HTTP {exc.code}.")
-            if exc.code == 400 and detail:
+            if exc.code in {400, 403} and detail:
                 message = f"{message} Chi tiết từ nhà cung cấp: {detail}"
             raise AgentError(message) from None
         except (URLError, TimeoutError, OSError):
