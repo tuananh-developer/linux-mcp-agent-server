@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -231,6 +232,17 @@ def test_read_allowed_log_does_not_follow_file_symlinks(tmp_path: Path) -> None:
             "app",
             10,
             sources={"app": LogSource(kind="file", path=str(link))},
+        )
+
+
+def test_read_allowed_log_rejects_fifo_without_blocking(tmp_path: Path) -> None:
+    fifo = tmp_path / "application.pipe"
+    os.mkfifo(fifo)
+    with pytest.raises(LogReadError, match="regular file"):
+        read_allowed_log(
+            "application",
+            10,
+            sources={"application": LogSource(kind="file", path=str(fifo))},
         )
 
 
