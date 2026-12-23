@@ -697,12 +697,13 @@ async def test_encrypted_provider_credentials_are_scoped_to_keycloak_subject(
 
 
 def test_clean_messages_rejects_more_than_ten_tool_calls() -> None:
+    raw: Any = [{
+        "role": "assistant",
+        "content": "",
+        "tool_calls": [
+            {"function": {"name": "get_system_metrics", "arguments": {}}}
+            for _ in range(11)
+        ],
+    }]
     with pytest.raises(AgentError, match="maximum 10"):
-        clean_messages([{
-            "role": "assistant",
-            "content": "",
-            "tool_calls": [
-                {"function": {"name": "get_system_metrics", "arguments": {}}}
-                for _ in range(11)
-            ],
-        }])
+        clean_messages(raw)
