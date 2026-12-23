@@ -78,6 +78,10 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "refreshAutomationStatus" in agent_ui.text
         assert "preparePendingLogAnalysis" in agent_ui.text
         assert "submitPendingLogAnalysis" in agent_ui.text
+        assert "button:not(#chat-stop)" in agent_ui.text
+        assert "aiPreviousDisabled" in agent_ui.text
+        assert "ai-generating" in agent_ui.text
+        assert "runner.running || automationSaving" in agent_ui.text
         assert "/agent/automation" in agent_ui.text
         assert "Tự động dùng AI phân tích sự cố mới" in assistant.text
         for removed_screen in ("view-overview", "view-processes", "view-logs", "view-explorer"):
