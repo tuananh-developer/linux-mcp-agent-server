@@ -24,7 +24,7 @@ from typing import Any, cast
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-PROVIDERS = ("gemini", "openai", "openrouter", "anthropic")
+PROVIDERS = ("gemini", "openai", "openrouter", "anthropic", "groq")
 _DEFAULT_STORE = Path("/var/lib/linux-mcp-agent/provider-credentials.json")
 _SYSTEMD_CREDENTIAL = "provider-vault-key"
 _MAX_STORE_BYTES = 2 * 1024 * 1024
