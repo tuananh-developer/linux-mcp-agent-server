@@ -145,16 +145,20 @@ async def test_openai_chat_normalizes_function_calls(monkeypatch: pytest.MonkeyP
             "choices": [{"message": {
                 "role": "assistant",
                 "content": "",
-                "tool_calls": [{"id": "call_cpu", "function": {
-                    "name": "get_system_metrics", "arguments": "{}",
-                }}],
+                "tool_calls": [
+                    {"id": f"call_metrics_{index}", "function": {
+                        "name": "get_system_metrics", "arguments": "{}",
+                    }}
+                    for index in range(5)
+                ],
             }}],
             "usage": {"prompt_tokens": 12, "completion_tokens": 3},
         }
 
     monkeypatch.setattr(gateway, "_request", fake_request)
     result = await gateway.chat([{"role": "user", "content": "Check CPU"}], [])
-    assert result["message"]["tool_calls"][0]["id"] == "call_cpu"
+    assert len(result["message"]["tool_calls"]) == 5
+    assert result["message"]["tool_calls"][0]["id"] == "call_metrics_0"
     assert result["usage"] == {"input_tokens": 12, "output_tokens": 3}
     assert captured[0]["model"] == "gpt-4.1-mini"
     assert captured[0]["max_completion_tokens"] == 1536
@@ -689,3 +693,16 @@ async def test_encrypted_provider_credentials_are_scoped_to_keycloak_subject(
         assert deleted_by_a.status_code == 200
         assert deleted_by_a.json()["deleted"] is True
         assert (await client.get("/agent/credentials", headers=user_a)).json()["credentials"] == []
+
+
+
+def test_clean_messages_rejects_more_than_ten_tool_calls() -> None:
+    with pytest.raises(AgentError, match="maximum 10"):
+        clean_messages([{
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+                {"function": {"name": "get_system_metrics", "arguments": {}}}
+                for _ in range(11)
+            ],
+        }])
