@@ -68,7 +68,7 @@ The Assistant can analyze the administrator-allowlisted `ssh` journald alias wit
 
 To use it, sign in with a token that includes `mcp.logs.read`, enable **Cho phép AI phân tích log** in the Assistant, and ask for an SSH log analysis. The same chat can answer follow-up questions from the returned summary. Raw log access remains available through `read_allowed_log` when explicitly requested. Both tools read only configured journald aliases, have bounded output/time limits and redact common credentials before returning data. Logs are sent to the selected AI provider only when the user enables log access and asks a log-related question.
 
-The default `config/log-sources.example.json` maps alias `ssh` to `ssh.service`; production installs copy it to `/etc/linux-mcp-agent/log-sources.json`. This reads the systemd journal for that unit. It does not automatically read every file under `/var/log` (for example, a separate `/var/log/auth.log` file is not included unless a future, separately allowlisted file reader is added).
+The default `config/log-sources.example.json` maps alias `ssh` to `ssh.service`; production installs copy it to `/etc/linux-mcp-agent/log-sources.json`. This reads the systemd journal for that unit. It does not automatically read every file under `/var/log` (for example, a separate `/var/log/auth.log` file is not included unless a future, separately allowlisted file reader is added). See [the SSH log analysis guide](docs/15_ssh_log_analysis.md) for consent, access limits and interpretation.
 
 
 ## Background incident monitoring and AI planning
