@@ -125,3 +125,59 @@ test('does not use tool results from a previous turn to retry a blank answer', a
   await assert.rejects(runner.run('A separate question'), /câu trả lời trống/);
   assert.equal(round, 3);
 });
+
+
+
+test('accepts five tool calls in one provider response', async () => {
+  const requested = Array.from({ length: 5 }, (_, index) => ({
+    id: 'call_' + index,
+    function: { name: 'get_system_metrics', arguments: {} },
+  }));
+  const executed = [];
+  let round = 0;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'get_system_metrics' }],
+    generate: async () => ({
+      message: round++ === 0
+        ? { role: 'assistant', content: '', tool_calls: requested }
+        : { role: 'assistant', content: 'Completed five bounded tool calls.' },
+    }),
+    execute: async name => {
+      executed.push(name);
+      return { cpuUsagePercent: 12 };
+    },
+  });
+
+  assert.equal(await runner.run('Read several configured sources'), 'Completed five bounded tool calls.');
+  assert.equal(executed.length, 5);
+});
+
+
+test('rejects a tool batch that would exceed the ten-call turn budget before executing it', async () => {
+  const makeCalls = count => Array.from({ length: count }, (_, index) => ({
+    id: 'call_' + count + '_' + index,
+    function: { name: 'get_system_metrics', arguments: {} },
+  }));
+  let round = 0;
+  let executed = 0;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'get_system_metrics' }],
+    generate: async () => ({
+      message: round++ === 0
+        ? { role: 'assistant', content: '', tool_calls: makeCalls(6) }
+        : { role: 'assistant', content: '', tool_calls: makeCalls(5) },
+    }),
+    execute: async () => {
+      executed += 1;
+      return { cpuUsagePercent: 12 };
+    },
+  });
+
+  await assert.rejects(
+    runner.run('Read too many sources in one turn'),
+    /giới hạn 10 lần gọi tool/,
+  );
+  assert.equal(executed, 6);
+  assert.equal(runner.running, false);
+  assert.deepEqual(runner.messages, []);
+});
