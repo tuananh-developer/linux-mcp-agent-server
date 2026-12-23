@@ -26,7 +26,7 @@ export class AgentRunner {
         this.messages.push(message);
         if (!requested.length) {
           if (!message.content.trim()) {
-            const hasToolResults = this.messages.some(item => item.role === 'tool');
+            const hasToolResults = this.messages.slice(start).some(item => item.role === 'tool');
             if (hasToolResults && emptyFinalRetries < 1) {
               emptyFinalRetries += 1;
               this.messages.push({
