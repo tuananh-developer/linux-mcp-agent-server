@@ -101,3 +101,27 @@ test('retries one empty final model response after MCP tool results', async () =
   assert.equal(seen[2].at(-1).role, 'user');
   assert.match(seen[2].at(-1).content, /previous final response was empty/);
 });
+
+
+test('does not use tool results from a previous turn to retry a blank answer', async () => {
+  let round = 0;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'get_system_metrics' }],
+    generate: async () => {
+      const current = round++;
+      if (current === 0) {
+        return { message: { role: 'assistant', content: '', tool_calls: [{
+          id: 'call_metrics',
+          function: { name: 'get_system_metrics', arguments: {} },
+        }] } };
+      }
+      if (current === 1) return { message: { role: 'assistant', content: 'The host metrics were received.' } };
+      return { message: { role: 'assistant', content: '' } };
+    },
+    execute: async () => ({ cpuUsagePercent: 12 }),
+  });
+
+  assert.equal(await runner.run('Read host metrics'), 'The host metrics were received.');
+  await assert.rejects(runner.run('A separate question'), /câu trả lời trống/);
+  assert.equal(round, 3);
+});
