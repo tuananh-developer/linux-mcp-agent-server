@@ -10,6 +10,7 @@ import shutil
 import stat
 import subprocess
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -268,7 +269,7 @@ def read_allowed_log(
     alias: str,
     lines: int,
     *,
-    sources: dict[str, LogSource | str],
+    sources: Mapping[str, LogSource | str],
     journalctl_path: str = "/usr/bin/journalctl",
     timeout_seconds: float = 1.5,
     max_output_bytes: int = 65536,
