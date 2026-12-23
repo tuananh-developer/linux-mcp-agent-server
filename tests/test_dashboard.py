@@ -45,10 +45,13 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "Tự động cập nhật mỗi 5 giây" in page.text
         assert 'id="login-keycloak"' in page.text
         assert 'id="bearer-token"' not in page.text
+        assert 'id="analyze-logs"' in page.text
         overview_script = await client.get("/dashboard/assets/overview.js")
         assert overview_script.status_code == 200
         assert "REFRESH_INTERVAL_MS=5000" in overview_script.text
         assert "HISTORY_LIMIT=60" in overview_script.text
+        assert "linux-observatory.pending-log-analysis" in overview_script.text
+        assert "forceService:true" in overview_script.text
         assert "incident.autoAnalysis" in overview_script.text
         assert "incidentRenderSignature" in overview_script.text
         assert "incidentDetailsOpen" in overview_script.text
@@ -73,6 +76,8 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "localStorage" not in agent_ui.text
         assert "credential_saved" in agent_ui.text
         assert "refreshAutomationStatus" in agent_ui.text
+        assert "preparePendingLogAnalysis" in agent_ui.text
+        assert "submitPendingLogAnalysis" in agent_ui.text
         assert "/agent/automation" in agent_ui.text
         assert "Tự động dùng AI phân tích sự cố mới" in assistant.text
         for removed_screen in ("view-overview", "view-processes", "view-logs", "view-explorer"):
