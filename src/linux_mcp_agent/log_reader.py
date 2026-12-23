@@ -132,13 +132,15 @@ def load_log_sources(path: Path) -> dict[str, LogSource]:
         raise LogReadError("Log source configuration is unreadable or invalid JSON") from exc
     if not isinstance(raw, dict) or not raw or not all(isinstance(key, str) for key in raw):
         raise LogReadError("Log source configuration must be a non-empty string-keyed JSON object")
+    raw_sources = cast(dict[str, object], raw)
 
     sources: dict[str, LogSource] = {}
-    for alias, config_object in raw.items():
-        if not isinstance(alias, str) or not _ALIAS_RE.fullmatch(alias):
+    for alias, raw_config in raw_sources.items():
+        if not _ALIAS_RE.fullmatch(alias):
             raise LogReadError("Log source configuration contains an invalid alias")
-        if not isinstance(config_object, dict):
+        if not isinstance(raw_config, dict):
             raise LogReadError(f"Log source '{alias}' must be an object")
+        config_object = cast(dict[str, object], raw_config)
 
         # Backwards compatibility: the previous schema was {"alias": {"unit": "x.service"}}.
         source_type = config_object.get("type", "journald" if "unit" in config_object else None)
@@ -177,7 +179,7 @@ def _normalize_source(source: LogSource | str) -> LogSource:
     """Keep direct callers using the old alias-to-unit mapping working."""
     if isinstance(source, LogSource):
         return source
-    if isinstance(source, str) and _UNIT_RE.fullmatch(source) and source.endswith(".service"):
+    if _UNIT_RE.fullmatch(source) and source.endswith(".service"):
         return LogSource(kind="journald", unit=source)
     raise LogReadError("Configured log source is invalid")
 
@@ -336,7 +338,7 @@ def search_allowed_logs(
     query: str | None,
     lines_per_source: int,
     *,
-    sources: dict[str, LogSource | str],
+    sources: Mapping[str, LogSource | str],
     journalctl_path: str = "/usr/bin/journalctl",
     timeout_seconds: float = 1.5,
     max_output_bytes: int = 65536,
@@ -347,9 +349,9 @@ def search_allowed_logs(
     if aliases is None:
         selected_aliases = sorted(sources)
     else:
-        if not isinstance(aliases, list) or not 1 <= len(aliases) <= _MAX_ALIASES_PER_SEARCH:
+        if not 1 <= len(aliases) <= _MAX_ALIASES_PER_SEARCH:
             raise ValueError(f"aliases must contain between 1 and {_MAX_ALIASES_PER_SEARCH} configured names")
-        if any(not isinstance(alias, str) or not _ALIAS_RE.fullmatch(alias) for alias in aliases):
+        if any(not _ALIAS_RE.fullmatch(alias) for alias in aliases):
             raise ValueError("aliases contains an invalid name")
         if len(set(aliases)) != len(aliases):
             raise ValueError("aliases must not contain duplicates")
@@ -361,7 +363,7 @@ def search_allowed_logs(
     if any(alias not in sources for alias in selected_aliases):
         raise PermissionError("One or more log aliases are not allowlisted")
     if query is not None:
-        if not isinstance(query, str) or len(query) > 160 or any(ord(char) < 32 for char in query):
+        if len(query) > 160 or any(ord(char) < 32 for char in query):
             raise ValueError("query must be at most 160 printable characters")
         query = query.strip()
         if not query:
@@ -386,19 +388,19 @@ def search_allowed_logs(
         except (LogReadError, PermissionError, TimeoutError, ValueError) as exc:
             errors.append({"alias": alias, "error": str(exc)[:240]})
             continue
-        entries = result.get("content", [])
-        if not isinstance(entries, list):
-            entries = []
+        entries_value: object = result.get("content", [])
+        entries: list[object] = entries_value if isinstance(entries_value, list) else []
         source_count = 0
         for entry in entries:
-            if not isinstance(entry, dict):
+            if not isinstance(entry, dict) or not all(isinstance(key, str) for key in entry):
                 continue
-            message = entry.get("message")
+            entry_data = cast(dict[str, Any], entry)
+            message = entry_data.get("message")
             if not isinstance(message, str):
                 continue
             if query is not None and query.casefold() not in message.casefold():
                 continue
-            matches.append({"alias": alias, **entry})
+            matches.append({"alias": alias, **entry_data})
             source_count += 1
         source_summaries.append({
             "alias": alias,
