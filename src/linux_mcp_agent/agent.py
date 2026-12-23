@@ -323,7 +323,7 @@ def agent_routes(settings: Settings, mcp: MCPServer, security: TransportSecurity
             provider = payload.get("provider")
             model = payload.get("model")
             if not isinstance(provider, str) or provider not in {
-                "gemini", "openai", "openrouter", "anthropic", "ollama"
+                "gemini", "openai", "openrouter", "anthropic", "groq", "ollama"
             }:
                 raise AgentError("Nhà cung cấp AI không được hỗ trợ.")
             raw_provider: dict[str, Any] = {"provider": provider, "model": model}
