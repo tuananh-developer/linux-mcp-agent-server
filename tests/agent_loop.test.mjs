@@ -19,9 +19,9 @@ test('model chooses MCP tools and receives actual results before the final answe
 });
 
 test('does not execute unknown tools or logs without user consent', async () => {
-  for (const name of ['run_shell', 'read_allowed_log']) {
+  for (const name of ['run_shell', 'read_allowed_log', 'analyze_ssh_logs']) {
     let round = 0, executed = false;
-    const runner = new AgentRunner({ tools: () => [{ name: 'read_allowed_log' }],
+    const runner = new AgentRunner({ tools: () => [{ name: 'read_allowed_log' }, { name: 'analyze_ssh_logs' }],
       generate: async messages => ({ message: round++ === 0 ? { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: {} } }] } : { role: 'assistant', content: messages.at(-1).content } }),
       execute: async () => { executed = true; },
     });
@@ -41,4 +41,19 @@ test('cancellation prevents tool execution after a pending model response', asyn
   const runner = new AgentRunner({ tools: () => [{ name: 'get_system_metrics' }], execute: async () => { executed = true; }, generate: async () => { controller.abort(); return { message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'get_system_metrics', arguments: {} } }] } }; } });
   await assert.rejects(runner.run('check', { signal: controller.signal }), /dừng/);
   assert.equal(executed, false); assert.deepEqual(runner.messages, []);
+});
+
+test('allows SSH log analysis only after explicit user consent', async () => {
+  let round = 0, executed = false;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'analyze_ssh_logs' }],
+    generate: async () => ({
+      message: round++ === 0
+        ? { role: 'assistant', content: '', tool_calls: [{ function: { name: 'analyze_ssh_logs', arguments: { lines: 200 } } }] }
+        : { role: 'assistant', content: 'SSH summary received.' },
+    }),
+    execute: async name => { executed = name === 'analyze_ssh_logs'; return { status: 'ok' }; },
+  });
+  assert.equal(await runner.run('Analyze SSH logs', { allowLogs: true }), 'SSH summary received.');
+  assert.equal(executed, true);
 });
