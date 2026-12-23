@@ -135,7 +135,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     const provider = providerConfig?.provider;
     const canEnable = ready && providerConfig &&
       (provider === 'ollama' || savedCredentials.has(provider));
-    toggle.disabled = automationSaving || !connected() ||
+    toggle.disabled = runner.running || automationSaving || !connected() ||
       (!canDisable && (!canEnable || (automationEnabled && !automationOwned)));
   }
 
@@ -298,7 +298,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
   function showModelState(state, label) {
     $('model-bar').dataset.state = state;
     $('agent-model-status').textContent = label;
-    $('agent-recheck').disabled = state === 'checking';
+    $('agent-recheck').disabled = state === 'checking' || runner.running;
   }
 
   function updateProviderFeedback(text, state = 'idle') {
@@ -474,17 +474,25 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
   let runner = createRunner();
 
   function setRunning(running) {
-    $('chat-send').disabled = running;
-    $('chat-stop').hidden = !running;
-    $('agent-new-chat').disabled = running;
+    for (const button of document.querySelectorAll('button:not(#chat-stop)')) {
+      if (running) {
+        if (button.dataset.aiPreviousDisabled === undefined) {
+          button.dataset.aiPreviousDisabled = String(button.disabled);
+        }
+        button.disabled = true;
+      } else if (button.dataset.aiPreviousDisabled !== undefined) {
+        button.disabled = button.dataset.aiPreviousDisabled === 'true';
+        delete button.dataset.aiPreviousDisabled;
+      }
+    }
     consent.disabled = running;
-    $('agent-provider').disabled = running;
-    $('agent-model').disabled = running;
-    $('agent-api-key').disabled = running;
-    $('agent-remember-key').disabled = running;
-    $('agent-ollama-url').disabled = running;
-    $('agent-provider-test').disabled = running;
-    $('agent-provider-clear').disabled = running;
+    $('chat-stop').hidden = !running;
+    $('chat-form').setAttribute('aria-busy', String(running));
+    document.body.classList.toggle('ai-generating', running);
+    if (!running) {
+      $('agent-recheck').disabled = $('model-bar').dataset.state === 'checking';
+    }
+    syncAutomationToggle();
   }
 
   function clearTranscript() {
@@ -619,9 +627,13 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     }
   });
 
-  $('agent-provider-test').addEventListener('click', () => void testProvider());
+  $('agent-provider-test').addEventListener('click', () => {
+    if (!runner.running) void testProvider();
+  });
   $('agent-provider-clear').addEventListener('click', () => void clearProvider({ clearSaved: true }));
-  $('agent-recheck').addEventListener('click', () => void testProvider());
+  $('agent-recheck').addEventListener('click', () => {
+    if (!runner.running) void testProvider();
+  });
   $('agent-remember-key').addEventListener('change', () => {
     const provider = $('agent-provider').value;
     if (!$('agent-remember-key').checked) {
@@ -733,6 +745,7 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
   });
   document.querySelectorAll('[data-question]').forEach(button => {
     button.addEventListener('click', () => {
+      if (runner.running) return;
       input.value = button.dataset.question;
       input.focus();
     });
