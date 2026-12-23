@@ -73,3 +73,31 @@ test('allows multi-source log search only after explicit user consent', async ()
   assert.equal(await runner.run('Find recent errors in the configured logs', { allowLogs: true }), 'Found recent errors.');
   assert.equal(executed, true);
 });
+
+
+test('retries one empty final model response after MCP tool results', async () => {
+  const seen = [];
+  let round = 0;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'search_allowed_logs' }],
+    generate: async messages => {
+      seen.push(JSON.parse(JSON.stringify(messages)));
+      const current = round++;
+      if (current === 0) {
+        return { message: { role: 'assistant', content: '', tool_calls: [{
+          id: 'call_logs',
+          function: { name: 'search_allowed_logs', arguments: { aliases: ['ssh'] } },
+        }] } };
+      }
+      if (current === 1) return { message: { role: 'assistant', content: '' } };
+      return { message: { role: 'assistant', content: 'SSH logs show a successful service start and no failed login in this sample.' } };
+    },
+    execute: async () => ({ matchesReturned: 2 }),
+  });
+
+  const answer = await runner.run('Analyze recent SSH logs', { allowLogs: true });
+  assert.match(answer, /SSH logs show/);
+  assert.equal(round, 3);
+  assert.equal(seen[2].at(-1).role, 'user');
+  assert.match(seen[2].at(-1).content, /previous final response was empty/);
+});
