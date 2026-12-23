@@ -106,3 +106,8 @@ All three log tools are protected by both:
 Without the checkbox, the HTTP Agent endpoint does not advertise log tools to the model and the browser AgentRunner rejects any log-tool call. The MCP tool also checks its Keycloak scope before reading. When consent is enabled, returned log entries and the conversation are sent to the selected AI provider. Review provider and operational-data policies before sharing production logs.
 
 This feature is read-only. It does not block IPs, edit service configuration, restart processes, delete logs or execute shell commands.
+
+
+## Analyze directly from the dashboard
+
+In **Recent system logs**, the **Phân tích bằng AI** action asks the user to confirm that the selected alias and bounded line sample may be sent to the configured AI provider. It carries only the alias and line count through a short-lived, same-tab session handoff; raw log contents and credentials are not placed in the URL or handoff storage. The Assistant consumes the request, enables log consent based on that explicit confirmation, waits until its provider is ready, and submits a focused analysis request. The MCP server still enforces the configured `mcp.logs.read` scope. The user can uncheck log consent before the request is submitted.
