@@ -318,15 +318,10 @@ export function mountAgent({ client, tools, connected, toast, getAccessToken }) 
     preparePendingLogAnalysis();
     try {
       await loadSavedCredentials();
+      // Keep the provider explicitly selected by the user. Do not silently
+      // switch to another saved provider when the selected provider has no key.
       const currentProvider = $('agent-provider').value;
-      let saved = savedCredentials.get(currentProvider);
-      if (!saved && savedCredentials.size) {
-        const first = savedCredentials.entries().next().value;
-        if (first) {
-          $('agent-provider').value = first[0];
-          saved = first[1];
-        }
-      }
+      const saved = savedCredentials.get(currentProvider);
       if (saved) {
         const provider = $('agent-provider').value;
         $('agent-model').value = saved.model;
