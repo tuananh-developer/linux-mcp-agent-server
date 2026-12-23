@@ -1,5 +1,6 @@
 const MAX_TOOL_CALLS_PER_RESPONSE = 10;
 const MAX_TOOL_CALLS_PER_TURN = 10;
+const MAX_AGENT_ROUNDS = 12;
 
 /** Bounded agent loop: the model chooses tools; execution always goes through MCP. */
 export class AgentRunner {
@@ -19,7 +20,7 @@ export class AgentRunner {
     let calls = 0;
     let emptyFinalRetries = 0;
     try {
-      for (let round = 0; round < 5; round += 1) {
+      for (let round = 0; round < MAX_AGENT_ROUNDS; round += 1) {
         check(); this.onEvent({ type: 'thinking', round: round + 1 });
         const { message } = await this.generate(this.messages, allowLogs, signal);
         check();
@@ -73,7 +74,7 @@ export class AgentRunner {
           this.messages.push({ role: 'tool', tool_name: name, content, ...(call.id ? { tool_call_id: call.id } : {}) });
         }
       }
-      throw new Error('Đã đạt giới hạn 5 vòng suy luận. Hãy thu hẹp câu hỏi và thử lại.');
+      throw new Error(`Đã đạt giới hạn ${MAX_AGENT_ROUNDS} vòng suy luận hoặc 10 lần gọi tool. Hãy thu hẹp yêu cầu.`);
     } catch (error) {
       // Roll back incomplete calls so a later turn never gets orphaned tool results.
       this.messages.splice(start);
