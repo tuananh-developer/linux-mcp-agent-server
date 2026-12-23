@@ -35,7 +35,7 @@ from linux_mcp_agent.diagnostics import (
 )
 from linux_mcp_agent.email_notifications import email_notification_loop
 from linux_mcp_agent.incident_monitor import IncidentStore, monitor_loop
-from linux_mcp_agent.log_reader import load_log_sources, read_allowed_log
+from linux_mcp_agent.log_reader import load_log_sources, read_allowed_log, search_allowed_logs
 from linux_mcp_agent.remediation import create_service_restart_request
 from linux_mcp_agent.remediation_actions import (
     create_log_cleanup_request,
@@ -135,6 +135,28 @@ def build_mcp_server(
             max_output_bytes=settings.max_log_output_bytes,
         )
         return analyze_ssh_log_entries(journal)
+
+    @mcp.tool(name="search_allowed_logs")
+    async def search_allowed_logs_tool(
+        aliases: list[str] | None = None,
+        query: str | None = None,
+        lines_per_source: int = 50,
+    ) -> dict[str, Any]:
+        """Search bounded recent entries across configured log aliases; never accepts paths or commands."""
+        if settings.auth_mode == "keycloak":
+            token = get_access_token()
+            if token is None or settings.logs_scope not in token.scopes:
+                raise ToolError(f"INSUFFICIENT_SCOPE: this tool requires {settings.logs_scope}")
+        return await asyncio.to_thread(
+            search_allowed_logs,
+            aliases,
+            query,
+            lines_per_source,
+            sources=sources,
+            journalctl_path=settings.journalctl_path,
+            timeout_seconds=settings.journalctl_timeout_seconds,
+            max_output_bytes=settings.max_log_output_bytes,
+        )
 
     @mcp.tool(name="get_network_stats")
     async def get_network_stats_tool(interface: str | None = None) -> dict[str, object]:
