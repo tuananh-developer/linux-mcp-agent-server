@@ -10,6 +10,7 @@ from mcp.server.auth.provider import AccessToken
 from starlette.routing import Mount, Route
 
 from linux_mcp_agent.config import Settings
+from linux_mcp_agent.diagnostics import NotAllowedError
 from linux_mcp_agent.incident_monitor import IncidentStore
 from linux_mcp_agent.server import build_asgi_app, build_mcp_server
 
@@ -31,6 +32,8 @@ async def test_server_registers_the_required_mcp_interface(
         "get_disk_usage",
         "list_processes",
         "read_allowed_log",
+        "analyze_ssh_logs",
+        "search_allowed_logs",
         "get_network_stats",
         "get_service_status",
         "check_port",
@@ -54,12 +57,49 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
 ) -> None:
     monkeypatch.setenv("AUTH_MODE", "disabled")
     monkeypatch.setenv("MONITOR_INCIDENTS_DIR", str(tmp_path / "incidents"))
+    monkeypatch.setenv("ALLOWED_SYSTEMD_UNITS", "ssh.service")
     settings = Settings.from_env()
 
-    def fake_service_status(unit: str, *_args: Any) -> dict[str, object]:
+    def fake_service_status(
+        unit: str, allowed_units: tuple[str, ...], *_args: Any
+    ) -> dict[str, object]:
+        if unit not in allowed_units:
+            raise NotAllowedError("The requested systemd unit is not allowlisted")
         return {"unit": unit, "activeState": "active", "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.get_service_status", fake_service_status)
+
+    def fake_ssh_log(alias: str, lines: int, **_kwargs: Any) -> dict[str, Any]:
+        assert alias == "ssh"
+        assert lines == 5
+        return {
+            "status": "ok",
+            "sourceType": "systemd-journal",
+            "unit": "ssh.service",
+            "linesReturned": 1,
+            "truncated": False,
+            "content": [{
+                "timestamp": "2026-12-23T08:00:00+00:00",
+                "priority": 4,
+                "message": "Failed password for root from 192.0.2.55 port 22 ssh2",
+            }],
+        }
+
+    monkeypatch.setattr("linux_mcp_agent.server.read_allowed_log", fake_ssh_log)
+
+    def fake_search_logs(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "sourcesSearched": ["ssh"],
+            "sourceSummaries": [{"alias": "ssh", "sourceType": "systemd-journal", "entriesRead": 1, "matches": 1, "truncated": False}],
+            "query": "failed",
+            "matchesReturned": 1,
+            "matches": [{"alias": "ssh", "message": "Failed password for root"}],
+            "errors": [],
+            "truncated": False,
+            "status": "ok",
+        }
+
+    monkeypatch.setattr("linux_mcp_agent.server.search_allowed_logs", fake_search_logs)
     server = build_mcp_server(settings)
 
     # Client(server) uses the SDK's in-process MCP transport. The deployed
@@ -74,6 +114,8 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             "get_disk_usage",
             "list_processes",
             "read_allowed_log",
+        "analyze_ssh_logs",
+        "search_allowed_logs",
             "get_network_stats",
             "get_service_status",
             "check_port",
@@ -100,11 +142,22 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             ("get_service_status", {"unit": "ssh.service"}),
             ("check_port", {"port": 1}),
             ("get_system_alerts", {}),
+            ("analyze_ssh_logs", {"lines": 5}),
+            ("search_allowed_logs", {"query": "failed", "lines_per_source": 5}),
         ]
         for name, arguments in tool_calls:
             result = await client.call_tool(name, arguments)
             assert result.is_error is not True, name
             assert result.content, name
+
+        denied_service = await client.call_tool(
+            "get_service_status", {"unit": "not-allowlisted.service"}
+        )
+        assert denied_service.is_error is not True
+        denied_service_text = " ".join(
+            str(getattr(item, "text", "")) for item in denied_service.content
+        )
+        assert "not_allowlisted" in denied_service_text
 
         incident = IncidentStore(settings.monitor_incidents_dir).reconcile(
             [
@@ -213,6 +266,7 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
         return {"logName": "ssh", "linesReturned": 0, "content": [], "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.read_allowed_log", fake_read_allowed_log)
+    monkeypatch.setattr("linux_mcp_agent.server.search_allowed_logs", fake_read_allowed_log)
 
     # Token has mcp.read only, missing mcp.logs.read:
     monkeypatch.setattr(
@@ -228,10 +282,18 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
 
     server = build_mcp_server(settings)
     async with Client(server) as client:
-        denied = await client.call_tool("read_allowed_log", {"alias": "ssh", "lines": 5})
-        assert denied.is_error is True
-        error_text = " ".join(str(getattr(item, "text", "")) for item in denied.content)
-        assert "INSUFFICIENT_SCOPE" in error_text
+        log_calls = [
+            ("read_allowed_log", {"alias": "ssh", "lines": 5}),
+            ("analyze_ssh_logs", {"lines": 5}),
+            ("search_allowed_logs", {"query": "failed", "lines_per_source": 5}),
+        ]
+        for tool_name, arguments in log_calls:
+            denied = await client.call_tool(tool_name, arguments)
+            assert denied.is_error is True, tool_name
+            error_text = " ".join(
+                str(getattr(item, "text", "")) for item in denied.content
+            )
+            assert "INSUFFICIENT_SCOPE" in error_text
         assert invoked is False
 
         # Now grant mcp.logs.read:
@@ -245,8 +307,9 @@ async def test_read_allowed_log_enforces_logs_scope_before_executing_journalctl(
                 resource="https://mcp.home.arpa/mcp",
             ),
         )
-        allowed = await client.call_tool("read_allowed_log", {"alias": "ssh", "lines": 5})
-        assert allowed.is_error is not True
+        for tool_name, arguments in log_calls:
+            allowed = await client.call_tool(tool_name, arguments)
+            assert allowed.is_error is not True, tool_name
         assert invoked is True
 
 

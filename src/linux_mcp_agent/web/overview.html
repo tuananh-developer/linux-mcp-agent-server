@@ -65,7 +65,7 @@
 <div class="inline-form"><label for="port-number">Port</label><input id="port-number" type="number" min="1" max="65535" value="3002"><button id="check-port" class="button secondary">Kiểm tra</button></div><div id="port-result" class="result-box">Chưa kiểm tra port.</div></section>
 </div>
 <section class="panel"><div class="panel-heading"><div><h2>Recent system logs</h2><p>Chỉ truy vấn sau khi người dùng chủ động yêu cầu; cần scope mcp.logs.read</p></div><span class="panel-tag warning-tag">EXPLICIT ACCESS</span></div>
-<div class="inline-form logs-form"><label for="log-alias">Log alias</label><input id="log-alias" value="ssh" maxlength="64"><label for="log-lines">Lines</label><input id="log-lines" type="number" min="1" max="200" value="20"><button id="load-logs" class="button secondary">Đọc log</button></div><pre id="log-output" class="log-output">Log chưa được truy vấn.</pre></section>
+<div class="inline-form logs-form"><label for="log-alias">Log alias</label><input id="log-alias" value="ssh" maxlength="64"><label for="log-lines">Lines</label><input id="log-lines" type="number" min="1" max="200" value="20"><button id="load-logs" class="button secondary" type="button">Đọc log</button><button id="analyze-logs" class="button primary" type="button">Phân tích bằng AI</button></div><pre id="log-output" class="log-output">Log chưa được truy vấn.</pre></section>
 <footer><span>Linux Observatory · MCP Streamable HTTP</span><span>Read-only host observations · Không thực thi shell từ trình duyệt</span></footer>
 </main>
 <dialog id="connection-dialog"><form id="connection-form"><div class="dialog-heading"><h2>Cấu hình kết nối MCP</h2><button id="close-dialog" type="button" class="close-button" aria-label="Đóng">×</button></div>

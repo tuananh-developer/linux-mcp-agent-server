@@ -45,10 +45,13 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "Tự động cập nhật mỗi 5 giây" in page.text
         assert 'id="login-keycloak"' in page.text
         assert 'id="bearer-token"' not in page.text
+        assert 'id="analyze-logs"' in page.text
         overview_script = await client.get("/dashboard/assets/overview.js")
         assert overview_script.status_code == 200
         assert "REFRESH_INTERVAL_MS=5000" in overview_script.text
         assert "HISTORY_LIMIT=60" in overview_script.text
+        assert "linux-observatory.pending-log-analysis" in overview_script.text
+        assert "forceService:true" in overview_script.text
         assert "incident.autoAnalysis" in overview_script.text
         assert "incidentRenderSignature" in overview_script.text
         assert "incidentDetailsOpen" in overview_script.text
@@ -73,6 +76,12 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         assert "localStorage" not in agent_ui.text
         assert "credential_saved" in agent_ui.text
         assert "refreshAutomationStatus" in agent_ui.text
+        assert "preparePendingLogAnalysis" in agent_ui.text
+        assert "submitPendingLogAnalysis" in agent_ui.text
+        assert "button:not(#chat-stop)" in agent_ui.text
+        assert "aiPreviousDisabled" in agent_ui.text
+        assert "ai-generating" in agent_ui.text
+        assert "runner.running || automationSaving" in agent_ui.text
         assert "/agent/automation" in agent_ui.text
         assert "Tự động dùng AI phân tích sự cố mới" in assistant.text
         for removed_screen in ("view-overview", "view-processes", "view-logs", "view-explorer"):
@@ -105,7 +114,7 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         tools = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {},
         }))
-        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "request_shell_remediation", "get_active_incidents", "plan_incident_remediation"}
+        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "analyze_ssh_logs", "search_allowed_logs", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "request_shell_remediation", "get_active_incidents", "plan_incident_remediation"}
         metrics = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "get_system_metrics", "arguments": {}},
@@ -169,6 +178,19 @@ async def test_dashboard_shell_does_not_bypass_mcp_auth(monkeypatch: pytest.Monk
         }))
         assert denied["isError"] is True
         assert "INSUFFICIENT_SCOPE" in denied["content"][0]["text"]
+        denied_ssh_analysis = rpc_result(await client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "analyze_ssh_logs", "arguments": {"lines": 5}},
+        }))
+        assert denied_ssh_analysis["isError"] is True
+        assert "INSUFFICIENT_SCOPE" in denied_ssh_analysis["content"][0]["text"]
+
+        denied_log_search = rpc_result(await client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+            "params": {"name": "search_allowed_logs", "arguments": {"query": "error"}},
+        }))
+        assert denied_log_search["isError"] is True
+        assert "INSUFFICIENT_SCOPE" in denied_log_search["content"][0]["text"]
 
         approval_payload = {
             "request_id": "a" * 32,

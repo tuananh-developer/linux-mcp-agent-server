@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import smtplib
 from email.message import EmailMessage
 from pathlib import Path
 from types import SimpleNamespace
@@ -89,7 +90,7 @@ def install_fake_smtp(monkeypatch: pytest.MonkeyPatch, *, fail_first: bool = Fal
         def send_message(self, message: EmailMessage) -> dict[str, Any]:
             if type(self).failures_left:
                 type(self).failures_left -= 1
-                raise OSError("temporary SMTP connection failure")
+                raise smtplib.SMTPServerDisconnected("Connection unexpectedly closed")
             sent.append(message)
             return {}
 
@@ -201,6 +202,7 @@ def test_email_smtp_failure_retries_with_backoff_and_does_not_duplicate(
     assert state["alertStatus"] == "failed"
     assert state["alertAttempts"] == 1
     assert state["alertRetryAt"] == 160
+    assert state["alertLastError"] == "SMTPServerDisconnected: Connection unexpectedly closed"
     assert sent == []
 
     process_email_notifications_once(settings, store, smtp_settings, now=120)

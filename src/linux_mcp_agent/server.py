@@ -28,6 +28,7 @@ from linux_mcp_agent.autonomous_analysis import autonomous_analysis_loop
 from linux_mcp_agent.config import Settings
 from linux_mcp_agent.dashboard import dashboard_routes
 from linux_mcp_agent.diagnostics import (
+    NotAllowedError,
     check_port,
     get_network_stats,
     get_service_status,
@@ -35,7 +36,7 @@ from linux_mcp_agent.diagnostics import (
 )
 from linux_mcp_agent.email_notifications import email_notification_loop
 from linux_mcp_agent.incident_monitor import IncidentStore, monitor_loop
-from linux_mcp_agent.log_reader import load_log_sources, read_allowed_log
+from linux_mcp_agent.log_reader import load_log_sources, read_allowed_log, search_allowed_logs
 from linux_mcp_agent.remediation import create_service_restart_request
 from linux_mcp_agent.remediation_actions import (
     create_log_cleanup_request,
@@ -44,6 +45,7 @@ from linux_mcp_agent.remediation_actions import (
 )
 from linux_mcp_agent.remediation_planner import build_remediation_plan
 from linux_mcp_agent.shell_remediation import create_shell_request
+from linux_mcp_agent.ssh_log_analysis import analyze_ssh_log_entries
 from linux_mcp_agent.system import (
     get_disk_usage,
     get_system_metrics,
@@ -102,7 +104,7 @@ def build_mcp_server(
 
     @mcp.tool(name="read_allowed_log")
     async def read_allowed_log_tool(alias: str, lines: int = 50) -> dict[str, object]:
-        """Read recent entries from a server-configured systemd unit alias."""
+        """Read recent entries from one administrator-configured journald or file alias."""
         if settings.auth_mode == "keycloak":
             token = get_access_token()
             if token is None or settings.logs_scope not in token.scopes:
@@ -117,6 +119,46 @@ def build_mcp_server(
             max_output_bytes=settings.max_log_output_bytes,
         )
 
+    @mcp.tool(name="analyze_ssh_logs")
+    async def analyze_ssh_logs_tool(lines: int = 200) -> dict[str, object]:
+        """Analyze bounded SSH journal entries; read-only and protected by mcp.logs.read."""
+        if settings.auth_mode == "keycloak":
+            token = get_access_token()
+            if token is None or settings.logs_scope not in token.scopes:
+                raise ToolError(f"INSUFFICIENT_SCOPE: this tool requires {settings.logs_scope}")
+        journal = await asyncio.to_thread(
+            read_allowed_log,
+            "ssh",
+            lines,
+            sources=sources,
+            journalctl_path=settings.journalctl_path,
+            timeout_seconds=settings.journalctl_timeout_seconds,
+            max_output_bytes=settings.max_log_output_bytes,
+        )
+        return analyze_ssh_log_entries(journal)
+
+    @mcp.tool(name="search_allowed_logs")
+    async def search_allowed_logs_tool(
+        aliases: list[str] | None = None,
+        query: str | None = None,
+        lines_per_source: int = 50,
+    ) -> dict[str, Any]:
+        """Search bounded recent entries across configured log aliases; never accepts paths or commands."""
+        if settings.auth_mode == "keycloak":
+            token = get_access_token()
+            if token is None or settings.logs_scope not in token.scopes:
+                raise ToolError(f"INSUFFICIENT_SCOPE: this tool requires {settings.logs_scope}")
+        return await asyncio.to_thread(
+            search_allowed_logs,
+            aliases,
+            query,
+            lines_per_source,
+            sources=sources,
+            journalctl_path=settings.journalctl_path,
+            timeout_seconds=settings.journalctl_timeout_seconds,
+            max_output_bytes=settings.max_log_output_bytes,
+        )
+
     @mcp.tool(name="get_network_stats")
     async def get_network_stats_tool(interface: str | None = None) -> dict[str, object]:
         """Return interface traffic counters and link state; no IP addresses are exposed."""
@@ -125,12 +167,19 @@ def build_mcp_server(
     @mcp.tool(name="get_service_status")
     async def get_service_status_tool(unit: str) -> dict[str, object]:
         """Read status for an administrator-allowlisted systemd .service unit only."""
-        return await asyncio.to_thread(
-            get_service_status,
-            unit,
-            settings.allowed_systemd_units,
-            settings.systemctl_path,
-        )
+        try:
+            return await asyncio.to_thread(
+                get_service_status,
+                unit,
+                settings.allowed_systemd_units,
+                settings.systemctl_path,
+            )
+        except NotAllowedError:
+            return {
+                "status": "not_allowlisted",
+                "unit": unit,
+                "message": "The requested systemd unit is not in the administrator allowlist.",
+            }
 
     @mcp.tool(name="check_port")
     async def check_port_tool(port: int) -> dict[str, object]:

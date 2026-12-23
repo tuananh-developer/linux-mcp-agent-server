@@ -220,15 +220,36 @@ async def analyze_one_pending_incident(
             + _incident_context(selected, plan)
         )
         gateway = ProviderGateway(_provider_settings(config))
-        result = await gateway.chat([{"role": "user", "content": prompt}], [])
+        messages = [{"role": "user", "content": prompt}]
+        result = await gateway.chat(messages, [])
         message = result.get("message")
         if not isinstance(message, dict) or message.get("role") != "assistant":
             raise RuntimeError("AI provider returned an invalid automatic-analysis response.")
         if message.get("tool_calls"):
             raise RuntimeError("AI provider attempted a tool call during read-only automatic analysis.")
         answer = message.get("content")
+
+        # Some routed/free models intermittently return an assistant message with
+        # no visible content. Retry this specific transient response once, in the
+        # same worker cycle, rather than leaving the incident pending for minutes.
         if not isinstance(answer, str) or not answer.strip():
-            raise RuntimeError("AI provider returned an empty automatic-analysis response.")
+            retry_prompt = (
+                prompt
+                + "\n\nYour previous completion contained no visible assistant text. "
+                "Retry exactly once. Return a concise Vietnamese diagnosis followed by "
+                "exactly one fenced bash block. Do not return a tool call or an empty response."
+            )
+            result = await gateway.chat([{"role": "user", "content": retry_prompt}], [])
+            message = result.get("message")
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                raise RuntimeError("AI provider returned an invalid automatic-analysis response after retry.")
+            if message.get("tool_calls"):
+                raise RuntimeError("AI provider attempted a tool call during read-only automatic analysis.")
+            answer = message.get("content")
+            if not isinstance(answer, str) or not answer.strip():
+                raise RuntimeError(
+                    "AI provider returned an empty automatic-analysis response after one retry."
+                )
         answer = answer.strip()
         if _contains_tool_call_markup(answer):
             raise RuntimeError(

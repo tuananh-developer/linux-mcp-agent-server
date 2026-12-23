@@ -15,7 +15,12 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from linux_mcp_agent.agent_shared import SYSTEM_PROMPT, AgentError, clean_messages
+from linux_mcp_agent.agent_shared import (
+    MAX_TOOL_CALLS_PER_RESPONSE,
+    SYSTEM_PROMPT,
+    AgentError,
+    clean_messages,
+)
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -331,8 +336,10 @@ class ProviderGateway:
         if not isinstance(raw_calls_value, list):
             raise AgentError("OpenAI trả về tool call không hợp lệ.")
         raw_calls = cast(list[Any], raw_calls_value)
-        if len(raw_calls) > 4:
-            raise AgentError("OpenAI trả về quá nhiều tool call.")
+        if len(raw_calls) > MAX_TOOL_CALLS_PER_RESPONSE:
+            raise AgentError(
+                f"OpenAI trả về quá {MAX_TOOL_CALLS_PER_RESPONSE} tool call trong một phản hồi."
+            )
         for index, raw_call in enumerate(raw_calls):
             if not isinstance(raw_call, dict) or not isinstance(raw_call.get("function"), dict):
                 raise AgentError("OpenAI trả về tool call không hợp lệ.")
@@ -621,8 +628,10 @@ class ProviderGateway:
         if not isinstance(raw_calls_value, list):
             raise AgentError("Ollama trả về tool call không hợp lệ.")
         raw_calls = cast(list[Any], raw_calls_value)
-        if len(raw_calls) > 4:
-            raise AgentError("Ollama trả về quá nhiều tool call.")
+        if len(raw_calls) > MAX_TOOL_CALLS_PER_RESPONSE:
+            raise AgentError(
+                f"Ollama trả về quá {MAX_TOOL_CALLS_PER_RESPONSE} tool call trong một phản hồi."
+            )
         calls: list[dict[str, Any]] = []
         for index, raw_call_value in enumerate(raw_calls):
             if not isinstance(raw_call_value, dict):

@@ -1,11 +1,17 @@
 {
   "system-logind": {
+    "type": "journald",
     "unit": "systemd-logind.service"
   },
   "ssh": {
+    "type": "journald",
     "unit": "ssh.service"
   },
   "systemd-networkd": {
+    "type": "journald",
     "unit": "systemd-networkd.service"
+  },
+  "system-journal": {
+    "type": "journald"
   }
 }

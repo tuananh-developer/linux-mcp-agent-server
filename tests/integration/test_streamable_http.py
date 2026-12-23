@@ -58,6 +58,8 @@ async def test_official_client_uses_real_streamable_http_transport(
                     "get_disk_usage",
                     "list_processes",
                     "read_allowed_log",
+                    "analyze_ssh_logs",
+                    "search_allowed_logs",
                     "get_network_stats",
                     "get_service_status",
                     "check_port",
