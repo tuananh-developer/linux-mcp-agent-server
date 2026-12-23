@@ -207,7 +207,7 @@ def test_load_log_sources_rejects_file_path_traversal(tmp_path: Path) -> None:
 def test_read_allowed_log_tails_file_and_redacts_secrets(tmp_path: Path) -> None:
     log_file = tmp_path / "application.log"
     log_file.write_text(
-        "service started\\nrequest failed password=hunter2\\nAuthorization: Bearer abc.def.ghi\\n",
+        "service started\nrequest failed password=hunter2\nAuthorization: Bearer abc.def.ghi\n",
         encoding="utf-8",
     )
     result = read_allowed_log(
@@ -223,7 +223,7 @@ def test_read_allowed_log_tails_file_and_redacts_secrets(tmp_path: Path) -> None
 
 def test_read_allowed_log_does_not_follow_file_symlinks(tmp_path: Path) -> None:
     target = tmp_path / "target.log"
-    target.write_text("do not follow\\n", encoding="utf-8")
+    target.write_text("do not follow\n", encoding="utf-8")
     link = tmp_path / "alias.log"
     link.symlink_to(target)
     with pytest.raises(LogReadError):
@@ -244,13 +244,13 @@ def test_search_allowed_logs_searches_multiple_aliases(
         "MESSAGE": "Failed password for test from 192.0.2.10",
     })
     app_log = tmp_path / "app.log"
-    app_log.write_text("worker started\\nrequest failed with timeout\\n", encoding="utf-8")
+    app_log.write_text("worker started\nrequest failed with timeout\n", encoding="utf-8")
 
     monkeypatch.setattr(log_reader.shutil, "which", lambda _path: "/usr/bin/journalctl")
     monkeypatch.setattr(
         log_reader,
         "run_journalctl_bounded",
-        lambda *_args, **_kwargs: (journal_line + "\\n", False, 0),
+        lambda *_args, **_kwargs: (journal_line + "\n", False, 0),
     )
 
     result = search_allowed_logs(
