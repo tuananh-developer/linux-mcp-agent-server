@@ -246,11 +246,22 @@ def test_search_allowed_logs_searches_multiple_aliases(
     app_log = tmp_path / "app.log"
     app_log.write_text("worker started\nrequest failed with timeout\n", encoding="utf-8")
 
-    monkeypatch.setattr(log_reader.shutil, "which", lambda _path: "/usr/bin/journalctl")
+    def fake_which(_path: str) -> str:
+        return "/usr/bin/journalctl"
+
+    def fake_journalctl(
+        _args: list[str],
+        *,
+        timeout_seconds: float,
+        max_output_bytes: int,
+    ) -> tuple[str, bool, int]:
+        del timeout_seconds, max_output_bytes
+        return journal_line + "\n", False, 0
+
+    monkeypatch.setattr("linux_mcp_agent.log_reader.shutil.which", fake_which)
     monkeypatch.setattr(
-        log_reader,
-        "run_journalctl_bounded",
-        lambda *_args, **_kwargs: (journal_line + "\n", False, 0),
+        "linux_mcp_agent.log_reader.run_journalctl_bounded",
+        fake_journalctl,
     )
 
     result = search_allowed_logs(
