@@ -79,11 +79,20 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     ) -> dict[str, Any]:
         observed["api_key"] = self.settings.api_key
         observed["tools"] = tools
-        observed["prompt"] = messages[0]["content"]
+        observed["prompts"] = observed.get("prompts", []) + [messages[0]["content"]]
+        call_count = len(observed["prompts"])
+        if call_count == 1:
+            return {
+                "message": {
+                    "role": "assistant",
+                    "content": "",
+                    "tool_calls": [],
+                }
+            }
         return {
             "message": {
                 "role": "assistant",
-                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.\n\n```bash\n/usr/bin/systemctl is-active demo.service\n```",
+                "content": "Service demo.service đang inactive. Cần admin xem xét khởi động.\\n\\n```bash\\n/usr/bin/systemctl is-active demo.service\\n```",
                 "tool_calls": [],
             }
         }
@@ -107,8 +116,10 @@ async def test_background_worker_analyzes_new_incident_without_tools(
     assert record["autoAnalysis"]["proposalKind"] == "ai"
     assert observed["api_key"] == "not-persisted-test-key"
     assert observed["tools"] == []
-    assert "demo.service" in observed["prompt"]
-    assert "not-persisted-test-key" not in observed["prompt"]
+    assert len(observed["prompts"]) == 2
+    assert "previous completion contained no visible assistant text" in observed["prompts"][1]
+    assert "demo.service" in observed["prompts"][1]
+    assert "not-persisted-test-key" not in observed["prompts"][1]
     assert "read_allowed_log" not in observed["prompt"]
 
     assert await analyze_one_pending_incident(settings, incidents, automation) is False
@@ -127,9 +138,13 @@ async def test_background_worker_analyzes_new_incident_without_tools(
                 "content": "Tôi sẽ gọi công cụ. <tool_call>get_active_incidents</tool_call>",
                 "tool_calls": [],
             },
+            {
+                "content": "",
+                "tool_calls": [],
+            },
         ],
     ),
-    ids=["structured-tool-call", "textual-tool-call-markup"],
+    ids=["structured-tool-call", "textual-tool-call-markup", "empty-after-retry"],
 )
 @pytest.mark.asyncio
 async def test_failed_background_analysis_is_bounded_and_retried_later(
