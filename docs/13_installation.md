@@ -62,7 +62,7 @@ The installer deliberately does not enable or rewrite UFW/nftables rules because
 
 Sign in with the first dashboard username/password provided during installation. The installer creates a Keycloak user and configures the browser PKCE client.
 
-The AI assistant is enabled but no hosted AI API key is generated or bundled. In the dashboard, select Gemini, OpenAI, OpenRouter or Anthropic, enter a provider key and model, test the connection, and enable the option to save the key on the MCP server. The server stores the API key encrypted per Keycloak subject. Ollama remains an option for a local provider and does not require a hosted API key.
+The AI assistant is enabled but no hosted AI API key is generated or bundled. In the dashboard, select Gemini, OpenAI, OpenRouter, Anthropic or Groq, enter a provider key and model, test the connection, and enable the option to save the key on the MCP server. The server stores the API key encrypted per Keycloak subject. Ollama remains an option for a local provider and does not require a hosted API key.
 
 For automatic AI incident triage, first save and test the hosted provider key (Ollama needs no key), then enable **Tự động dùng AI phân tích sự cố mới** in the assistant panel. This is a deployment-wide opt-in controlled by the Keycloak account that enabled it. The worker analyzes new incidents without a chat prompt and stores its read-only diagnosis on the incident for the dashboard to display. It sends bounded monitoring evidence and the deterministic plan to the selected provider; journal logs are not sent. Provider usage may incur charges.
 
