@@ -8,7 +8,7 @@ from collections import Counter, defaultdict
 from typing import Any, cast
 
 _IPV4_RE = re.compile(r"(?<![\\w.])(?:\\d{1,3}\\.){3}\\d{1,3}(?![\\w.])")
-_IPV6_RE = re.compile(r"(?<![\\w:])[0-9a-fA-F:]{3,}:[0-9a-fA-F:]{2,}(?![\\w:])")
+_IPV6_RE = re.compile(r"(?<![\\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\\w:])")
 _EVENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("accepted_password", re.compile(r"\\bAccepted password for\\b", re.IGNORECASE)),
     ("accepted_publickey", re.compile(r"\\bAccepted publickey for\\b", re.IGNORECASE)),
