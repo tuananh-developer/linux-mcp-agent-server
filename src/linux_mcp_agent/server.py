@@ -103,7 +103,7 @@ def build_mcp_server(
 
     @mcp.tool(name="read_allowed_log")
     async def read_allowed_log_tool(alias: str, lines: int = 50) -> dict[str, object]:
-        """Read recent entries from a server-configured systemd unit alias."""
+        """Read recent entries from one administrator-configured journald or file alias."""
         if settings.auth_mode == "keycloak":
             token = get_access_token()
             if token is None or settings.logs_scope not in token.scopes:
