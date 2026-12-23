@@ -16,9 +16,9 @@ from urllib.parse import quote, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from linux_mcp_agent.agent_shared import (
+    AgentError,
     MAX_TOOL_CALLS_PER_RESPONSE,
     SYSTEM_PROMPT,
-    AgentError,
     clean_messages,
 )
 
