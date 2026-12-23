@@ -105,7 +105,7 @@ async def test_dashboard_browser_session_calls_real_mcp(monkeypatch: pytest.Monk
         tools = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {},
         }))
-        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "request_shell_remediation", "get_active_incidents", "plan_incident_remediation"}
+        assert {tool["name"] for tool in tools["tools"]} == {"get_system_metrics", "get_disk_usage", "list_processes", "read_allowed_log", "analyze_ssh_logs", "get_network_stats", "get_service_status", "check_port", "get_system_alerts", "request_service_restart", "request_service_start", "preview_rotated_log_cleanup", "request_log_cleanup", "request_shell_remediation", "get_active_incidents", "plan_incident_remediation"}
         metrics = rpc_result(await client.post("/mcp", headers=headers, json={
             "jsonrpc": "2.0", "id": 3, "method": "tools/call",
             "params": {"name": "get_system_metrics", "arguments": {}},
@@ -169,6 +169,12 @@ async def test_dashboard_shell_does_not_bypass_mcp_auth(monkeypatch: pytest.Monk
         }))
         assert denied["isError"] is True
         assert "INSUFFICIENT_SCOPE" in denied["content"][0]["text"]
+        denied_ssh_analysis = rpc_result(await client.post("/mcp", headers=headers, json={
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": {"name": "analyze_ssh_logs", "arguments": {"lines": 5}},
+        }))
+        assert denied_ssh_analysis["isError"] is True
+        assert "INSUFFICIENT_SCOPE" in denied_ssh_analysis["content"][0]["text"]
 
         approval_payload = {
             "request_id": "a" * 32,
