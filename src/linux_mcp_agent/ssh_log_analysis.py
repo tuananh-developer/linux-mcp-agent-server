@@ -7,25 +7,25 @@ import re
 from collections import Counter, defaultdict
 from typing import Any, cast
 
-_IPV4_RE = re.compile(r"(?<![\\w.])(?:\\d{1,3}\\.){3}\\d{1,3}(?![\\w.])")
-_IPV6_RE = re.compile(r"(?<![\\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\\w:])")
+_IPV4_RE = re.compile(r"(?<![\w.])(?:\d{1,3}\.){3}\d{1,3}(?![\w.])")
+_IPV6_RE = re.compile(r"(?<![\w:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![\w:])")
 _EVENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("accepted_password", re.compile(r"\\bAccepted password for\\b", re.IGNORECASE)),
-    ("accepted_publickey", re.compile(r"\\bAccepted publickey for\\b", re.IGNORECASE)),
-    ("failed_password", re.compile(r"\\bFailed password for\\b", re.IGNORECASE)),
-    ("failed_publickey", re.compile(r"\\bFailed publickey for\\b", re.IGNORECASE)),
-    ("invalid_user", re.compile(r"\\bInvalid user\\b", re.IGNORECASE)),
+    ("accepted_password", re.compile(r"\bAccepted password for\b", re.IGNORECASE)),
+    ("accepted_publickey", re.compile(r"\bAccepted publickey for\b", re.IGNORECASE)),
+    ("failed_password", re.compile(r"\bFailed password for\b", re.IGNORECASE)),
+    ("failed_publickey", re.compile(r"\bFailed publickey for\b", re.IGNORECASE)),
+    ("invalid_user", re.compile(r"\bInvalid user\b", re.IGNORECASE)),
     (
         "authentication_error",
-        re.compile(r"\\b(authentication failure|maximum authentication attempts exceeded|PAM .*authentication failure)\\b", re.IGNORECASE),
+        re.compile(r"\b(authentication failure|maximum authentication attempts exceeded|PAM .*authentication failure)\b", re.IGNORECASE),
     ),
     (
         "connection_closed",
-        re.compile(r"\\b(Connection closed|Disconnected from)\\b", re.IGNORECASE),
+        re.compile(r"\b(Connection closed|Disconnected from)\b", re.IGNORECASE),
     ),
     (
         "preauth_or_protocol",
-        re.compile(r"\\b(Did not receive identification string|Unable to negotiate|no matching .* found)\\b", re.IGNORECASE),
+        re.compile(r"\b(Did not receive identification string|Unable to negotiate|no matching .* found)\b", re.IGNORECASE),
     ),
 )
 _FAILURE_EVENTS = {
