@@ -61,6 +61,24 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
         return {"unit": unit, "activeState": "active", "status": "ok"}
 
     monkeypatch.setattr("linux_mcp_agent.server.get_service_status", fake_service_status)
+
+    def fake_ssh_log(alias: str, lines: int, **_kwargs: Any) -> dict[str, Any]:
+        assert alias == "ssh"
+        assert lines == 5
+        return {
+            "status": "ok",
+            "sourceType": "systemd-journal",
+            "unit": "ssh.service",
+            "linesReturned": 1,
+            "truncated": False,
+            "content": [{
+                "timestamp": "2026-12-23T08:00:00+00:00",
+                "priority": 4,
+                "message": "Failed password for root from 192.0.2.55 port 22 ssh2",
+            }],
+        }
+
+    monkeypatch.setattr("linux_mcp_agent.server.read_allowed_log", fake_ssh_log)
     server = build_mcp_server(settings)
 
     # Client(server) uses the SDK's in-process MCP transport. The deployed
@@ -102,6 +120,7 @@ async def test_official_mcp_client_discovers_and_invokes_server_capabilities(
             ("get_service_status", {"unit": "ssh.service"}),
             ("check_port", {"port": 1}),
             ("get_system_alerts", {}),
+            ("analyze_ssh_logs", {"lines": 5}),
         ]
         for name, arguments in tool_calls:
             result = await client.call_tool(name, arguments)
