@@ -340,6 +340,36 @@ def test_http_403_includes_sanitized_provider_reason_without_exposing_api_key(
     assert "[đã ẩn]" in str(exc_info.value)
 
 
+def test_http_403_preserves_cloudflare_error_code_and_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = ProviderSettings.from_payload({
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "api_key": "secret-groq-test-key",
+    })
+    gateway = ProviderGateway(settings)
+
+    def reject_request(_request: Any, timeout: int) -> Any:
+        raise HTTPError(
+            "https://api.groq.com/openai/v1/models",
+            403,
+            "Forbidden",
+            Message(),
+            BytesIO(
+                b'{"title":"Error 1010: Access denied","status":403,'
+                b'"detail":"The site owner blocked this browser signature",'
+                b'"error_code":1010,"error_name":"browser_signature_banned"}'
+            ),
+        )
+
+    monkeypatch.setattr(gateway.opener, "open", reject_request)
+    with pytest.raises(AgentError, match="browser_signature_banned") as exc_info:
+        gateway._request("GET", "/models")  # pyright: ignore[reportPrivateUsage]
+    assert "blocked this browser signature" in str(exc_info.value)
+    assert "secret-groq-test-key" not in str(exc_info.value)
+
+
 def test_http_400_includes_provider_reason_without_exposing_api_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
