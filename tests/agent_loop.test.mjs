@@ -32,7 +32,7 @@ test('does not execute unknown tools or logs without user consent', async () => 
 
 test('bounded loop rolls back unfinished conversations', async () => {
   const runner = new AgentRunner({ tools: () => [], execute: async () => {}, generate: async () => ({ message: { role: 'assistant', content: '', tool_calls: [{ function: { name: 'unknown', arguments: {} } }] } }) });
-  await assert.rejects(runner.run('loop'), /5 vòng/);
+  await assert.rejects(runner.run('loop'), /12 vòng suy luận/);
   assert.equal(runner.running, false); assert.deepEqual(runner.messages, []);
 });
 
@@ -181,3 +181,43 @@ test('rejects a tool batch that would exceed the ten-call turn budget before exe
   assert.equal(runner.running, false);
   assert.deepEqual(runner.messages, []);
 });
+
+test('allows ten sequential tool calls and then a final answer within the bounded round budget', async () => {
+  let generationCount = 0;
+  let executedCount = 0;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'search_allowed_logs' }],
+    generate: async () => {
+      const current = generationCount++;
+      if (current < 10) {
+        return {
+          message: {
+            role: 'assistant',
+            content: '',
+            tool_calls: [{
+              id: 'call_log_' + current,
+              function: {
+                name: 'search_allowed_logs',
+                arguments: { aliases: ['source-' + current], lines_per_source: 20 },
+              },
+            }],
+          },
+        };
+      }
+      return { message: { role: 'assistant', content: 'Completed the requested source-by-source review.' } };
+    },
+    execute: async () => {
+      executedCount += 1;
+      return { matchesReturned: 1 };
+    },
+  });
+
+  assert.equal(
+    await runner.run('Review ten configured log sources one by one', { allowLogs: true }),
+    'Completed the requested source-by-source review.',
+  );
+  assert.equal(generationCount, 11);
+  assert.equal(executedCount, 10);
+  assert.equal(runner.running, false);
+});
+
