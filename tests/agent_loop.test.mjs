@@ -19,7 +19,7 @@ test('model chooses MCP tools and receives actual results before the final answe
 });
 
 test('does not execute unknown tools or logs without user consent', async () => {
-  for (const name of ['run_shell', 'read_allowed_log', 'analyze_ssh_logs']) {
+  for (const name of ['run_shell', 'read_allowed_log', 'analyze_ssh_logs', 'search_allowed_logs']) {
     let round = 0, executed = false;
     const runner = new AgentRunner({ tools: () => [{ name: 'read_allowed_log' }, { name: 'analyze_ssh_logs' }],
       generate: async messages => ({ message: round++ === 0 ? { role: 'assistant', content: '', tool_calls: [{ function: { name, arguments: {} } }] } : { role: 'assistant', content: messages.at(-1).content } }),
@@ -55,5 +55,21 @@ test('allows SSH log analysis only after explicit user consent', async () => {
     execute: async name => { executed = name === 'analyze_ssh_logs'; return { status: 'ok' }; },
   });
   assert.equal(await runner.run('Analyze SSH logs', { allowLogs: true }), 'SSH summary received.');
+  assert.equal(executed, true);
+});
+
+
+test('allows multi-source log search only after explicit user consent', async () => {
+  let round = 0, executed = false;
+  const runner = new AgentRunner({
+    tools: () => [{ name: 'search_allowed_logs' }],
+    generate: async () => ({
+      message: round++ === 0
+        ? { role: 'assistant', content: '', tool_calls: [{ function: { name: 'search_allowed_logs', arguments: { query: 'error' } } }] }
+        : { role: 'assistant', content: 'Found recent errors.' },
+    }),
+    execute: async name => { executed = name === 'search_allowed_logs'; return { matchesReturned: 1 }; },
+  });
+  assert.equal(await runner.run('Find recent errors in the configured logs', { allowLogs: true }), 'Found recent errors.');
   assert.equal(executed, true);
 });
