@@ -43,7 +43,7 @@ class ProviderSettings:
             raise AgentError("Chưa có cấu hình nhà cung cấp AI.")
         raw = cast(dict[str, Any], raw)
         provider = raw.get("provider")
-        if not isinstance(provider, str) or provider not in {"gemini", "openai", "openrouter", "anthropic", "ollama"}:
+        if not isinstance(provider, str) or provider not in {"gemini", "openai", "openrouter", "anthropic", "groq", "ollama"}:
             raise AgentError("Nhà cung cấp AI không được hỗ trợ.")
         model = raw.get("model")
         if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", model.strip()):
@@ -98,6 +98,7 @@ class ProviderGateway:
             "openai": "https://api.openai.com/v1",
             "openrouter": "https://openrouter.ai/api/v1",
             "anthropic": "https://api.anthropic.com/v1",
+            "groq": "https://api.groq.com/openai/v1",
             "ollama": self.settings.base_url,
         }[self.settings.provider]
 
@@ -105,7 +106,7 @@ class ProviderGateway:
         headers = {"Accept": "application/json", "Content-Type": "application/json"}
         if self.settings.provider == "gemini":
             headers["x-goog-api-key"] = self.settings.api_key
-        elif self.settings.provider in {"openai", "openrouter"}:
+        elif self.settings.provider in {"openai", "openrouter", "groq"}:
             headers["Authorization"] = f"Bearer {self.settings.api_key}"
             if self.settings.provider == "openrouter":
                 headers["HTTP-Referer"] = "https://mcp.home.arpa"
@@ -174,6 +175,7 @@ class ProviderGateway:
             "gemini": "/models",
             "openai": "/models",
             "openrouter": "/models",
+            "groq": "/models",
             "anthropic": "/models",
             "ollama": "/api/tags",
         }[provider]
@@ -216,6 +218,7 @@ class ProviderGateway:
             "gemini": "Google Gemini",
             "openai": "OpenAI",
             "openrouter": "OpenRouter",
+            "groq": "Groq",
             "anthropic": "Anthropic",
             "ollama": "Ollama",
         }
@@ -665,7 +668,7 @@ class ProviderGateway:
         async with self.limit:
             if self.settings.provider == "gemini":
                 result = await asyncio.to_thread(self._chat_gemini, messages, tools)
-            elif self.settings.provider in {"openai", "openrouter"}:
+            elif self.settings.provider in {"openai", "openrouter", "groq"}:
                 result = await asyncio.to_thread(self._chat_openai, messages, tools)
             elif self.settings.provider == "anthropic":
                 result = await asyncio.to_thread(self._chat_anthropic, messages, tools)
