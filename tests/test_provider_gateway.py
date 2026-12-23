@@ -310,6 +310,35 @@ async def test_openrouter_chat_sends_tools_with_compatible_provider_routing(
     assert result["usage"] == {"input_tokens": 12, "output_tokens": 3}
 
 
+def test_http_403_includes_sanitized_provider_reason_without_exposing_api_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings = ProviderSettings.from_payload({
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "api_key": "secret-groq-test-key",
+    })
+    gateway = ProviderGateway(settings)
+
+    def reject_request(_request: Any, timeout: int) -> Any:
+        raise HTTPError(
+            "https://api.groq.com/openai/v1/models",
+            403,
+            "Forbidden",
+            Message(),
+            BytesIO(
+                b'{"error":{"message":"Project policy denied access; secret-groq-test-key",'
+                b'"type":"permissions_error","code":"model_permission_blocked_project"}}'
+            ),
+        )
+
+    monkeypatch.setattr(gateway.opener, "open", reject_request)
+    with pytest.raises(AgentError, match="model_permission_blocked_project") as exc_info:
+        gateway._request("GET", "/models")  # pyright: ignore[reportPrivateUsage]
+    assert "secret-groq-test-key" not in str(exc_info.value)
+    assert "[đã ẩn]" in str(exc_info.value)
+
+
 def test_http_400_includes_provider_reason_without_exposing_api_key(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
