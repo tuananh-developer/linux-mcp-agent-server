@@ -197,6 +197,7 @@ def test_groq_uses_openai_compatible_endpoint_and_headers() -> None:
     assert gateway.base_url == "https://api.groq.com/openai/v1"
     headers = gateway._headers()  # pyright: ignore[reportPrivateUsage]
     assert headers["Authorization"] == "Bearer groq-test-key"
+    assert headers["User-Agent"] == "linux-mcp-agent-server/0.1.0"
     assert "HTTP-Referer" not in headers
     assert "X-Title" not in headers
 
