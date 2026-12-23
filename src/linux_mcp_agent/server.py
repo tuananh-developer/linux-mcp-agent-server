@@ -44,6 +44,7 @@ from linux_mcp_agent.remediation_actions import (
 )
 from linux_mcp_agent.remediation_planner import build_remediation_plan
 from linux_mcp_agent.shell_remediation import create_shell_request
+from linux_mcp_agent.ssh_log_analysis import analyze_ssh_log_entries
 from linux_mcp_agent.system import (
     get_disk_usage,
     get_system_metrics,
@@ -116,6 +117,24 @@ def build_mcp_server(
             timeout_seconds=settings.journalctl_timeout_seconds,
             max_output_bytes=settings.max_log_output_bytes,
         )
+
+    @mcp.tool(name="analyze_ssh_logs")
+    async def analyze_ssh_logs_tool(lines: int = 200) -> dict[str, object]:
+        """Analyze bounded SSH journal entries; read-only and protected by mcp.logs.read."""
+        if settings.auth_mode == "keycloak":
+            token = get_access_token()
+            if token is None or settings.logs_scope not in token.scopes:
+                raise ToolError(f"INSUFFICIENT_SCOPE: this tool requires {settings.logs_scope}")
+        journal = await asyncio.to_thread(
+            read_allowed_log,
+            "ssh",
+            lines,
+            sources=sources,
+            journalctl_path=settings.journalctl_path,
+            timeout_seconds=settings.journalctl_timeout_seconds,
+            max_output_bytes=settings.max_log_output_bytes,
+        )
+        return analyze_ssh_log_entries(journal)
 
     @mcp.tool(name="get_network_stats")
     async def get_network_stats_tool(interface: str | None = None) -> dict[str, object]:
