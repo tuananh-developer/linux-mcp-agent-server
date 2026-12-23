@@ -67,6 +67,7 @@ def test_ollama_rejects_non_loopback_or_non_origin_urls(url: str) -> None:
     ("provider", "path", "listing", "expected"),
     [
         ("openai", "/models", {"data": [{"id": "gpt-4.1-mini"}]}, "gpt-4.1-mini"),
+        ("groq", "/models", {"data": [{"id": "openai/gpt-oss-20b"}]}, "openai/gpt-oss-20b"),
         ("openrouter", "/models", {"data": [{"id": "nvidia/nemotron-3-ultra-550b-a55b:free"}]}, "nvidia/nemotron-3-ultra-550b-a55b:free"),
         ("anthropic", "/models", {"data": [{"id": "claude-sonnet-4-6"}]}, "claude-sonnet-4-6"),
         ("gemini", "/models", {"models": [
@@ -184,6 +185,65 @@ async def test_openrouter_free_router_is_available_even_when_not_in_model_catalo
     result = await gateway.test_connection()
     assert result["available"] is True
     assert "openrouter/free" in result["models"]
+
+
+def test_groq_uses_openai_compatible_endpoint_and_headers() -> None:
+    settings = ProviderSettings.from_payload({
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "api_key": "groq-test-key",
+    })
+    gateway = ProviderGateway(settings)
+    assert gateway.base_url == "https://api.groq.com/openai/v1"
+    headers = gateway._headers()  # pyright: ignore[reportPrivateUsage]
+    assert headers["Authorization"] == "Bearer groq-test-key"
+    assert "HTTP-Referer" not in headers
+    assert "X-Title" not in headers
+
+
+@pytest.mark.asyncio
+async def test_groq_chat_uses_openai_compatible_tool_calls(monkeypatch: pytest.MonkeyPatch) -> None:
+    gateway = ProviderGateway(ProviderSettings.from_payload({
+        "provider": "groq",
+        "model": "openai/gpt-oss-20b",
+        "api_key": "dummy-groq-key",
+    }))
+    captured: list[dict[str, Any]] = []
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "get_system_metrics",
+            "description": "Read CPU and memory metrics",
+            "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        },
+    }]
+
+    def fake_request(_method: str, _path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        assert payload is not None
+        captured.append(payload)
+        return {
+            "choices": [{"message": {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": "call_groq_cpu", "function": {
+                    "name": "get_system_metrics", "arguments": "{}",
+                }}],
+            }}],
+            "usage": {"prompt_tokens": 15, "completion_tokens": 4},
+        }
+
+    monkeypatch.setattr(gateway, "_request", fake_request)
+    result = await gateway.chat([{"role": "user", "content": "Check CPU"}], tools)
+
+    assert result["provider"] == "groq"
+    assert result["message"]["tool_calls"][0]["id"] == "call_groq_cpu"
+    assert result["message"]["tool_calls"][0]["function"]["name"] == "get_system_metrics"
+    assert captured[0]["model"] == "openai/gpt-oss-20b"
+    assert captured[0]["tools"] == tools
+    assert captured[0]["tool_choice"] == "auto"
+    assert captured[0]["parallel_tool_calls"] is False
+    assert "provider" not in captured[0]
+    assert result["usage"] == {"input_tokens": 15, "output_tokens": 4}
 
 
 def test_openrouter_uses_openai_compatible_endpoint_and_headers() -> None:
