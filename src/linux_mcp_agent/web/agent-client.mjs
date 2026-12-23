@@ -1,3 +1,6 @@
+const MAX_TOOL_CALLS_PER_RESPONSE = 10;
+const MAX_TOOL_CALLS_PER_TURN = 10;
+
 /** Bounded agent loop: the model chooses tools; execution always goes through MCP. */
 export class AgentRunner {
   constructor({ generate, execute, tools, onEvent = () => {} }) {
@@ -22,7 +25,12 @@ export class AgentRunner {
         check();
         if (message.role !== 'assistant' || typeof message.content !== 'string') throw new Error('Phản hồi model không hợp lệ.');
         const requested = message.tool_calls || [];
-        if (!Array.isArray(requested) || requested.length > 4) throw new Error('Model gọi quá nhiều tool trong một bước.');
+        if (!Array.isArray(requested) || requested.length > MAX_TOOL_CALLS_PER_RESPONSE) {
+          throw new Error('Model gọi quá 10 tool trong một phản hồi.');
+        }
+        if (calls + requested.length > MAX_TOOL_CALLS_PER_TURN) {
+          throw new Error('Đã đạt giới hạn 10 lần gọi tool trong một lượt. Hãy thu hẹp yêu cầu.');
+        }
         this.messages.push(message);
         if (!requested.length) {
           if (!message.content.trim()) {
